@@ -412,7 +412,7 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
 > none to disk (while the host endpoint still is). +13 tests → **202**, +1 guard →
 > **203 pass.**_
 
-### M5 — UI revamp  _status: [~] C1–C7 done · M5 UI revamp complete_
+### M5 — UI revamp  _status: [x] C1–C7 done · M5 UI revamp complete_
 - [x] make sure the cue being read is the one in now reading at all times as it changes to the next cue to soon in previous versions
   - _✅ **C1 done.** "now reading" (text / section chip / cue counter / transcript current-line) + auto page-scroll all key off the cue being *heard*, not the one the server merely produced — the lookahead buffer was making it jump to the next cue too soon. The PDF **overlay highlight was scrapped** (it went off-track on section/block jumps); C3/C4 add a transcript-based follow-along instead. `pump()` wires the critical path first (`onended`→`play()`) and runs the cosmetic now-reading update *guarded* so it can never stall the audio.
 - [x] make a light UI with high contrast as default but give a dark high contrast option. also add a dracula theme

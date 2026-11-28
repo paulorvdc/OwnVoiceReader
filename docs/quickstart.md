@@ -12,6 +12,26 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
+> **This is `v0.2.0` — the initial build plan (M0–M6) is complete, so the native
+> binaries ship here.** Both finishing milestones — **M5** (the low-vision-first UI
+> revamp) and **M6** (the native installers) — are in this release. Every feature from
+> `v0.1.0` still works; M5 + M6 are new on top of it.
+>
+> **Two ways to install — pick one:**
+>
+> 1. **Fastest, no Python — the native app (M6).** Download a single, self-contained,
+>    *offline* installer from the **GitHub Releases** page: `OwnVoiceReader-x86_64.AppImage`
+>    (+ `ownvoicereader_<ver>_amd64.deb`, the one-click **Ubuntu/Debian** installer) on
+>    **Linux**, `OwnVoiceReader-arm64.dmg` on **macOS (Apple Silicon only)**, and
+>    `OwnVoiceReader-Setup-x86_64.exe` on **Windows**. It opens the viewer in its **own
+>    window** — double-click and run, no Python, no setup. The `.deb` filename carries
+>    the release version (read from `pyproject.toml`, never hardcoded).
+> 2. **From the CLI** (developers, headless/CI, or *any* architecture incl. Intel Macs):
+>    `conda` + `pip install -e .` as in §2 below — the same app, in a browser window.
+>
+> No Apple-Silicon Mac? The macOS build is **arm64 only**; the **command-line version**
+> (option 2) works on *any* architecture, so Intel Macs use it. See §2.4.
+
 ---
 
 ## What you get by default
@@ -109,8 +129,9 @@ app works **offline / local-only with no network at runtime**. Nothing to do.
 
 A **single, self-contained, offline** package per OS ships on the **GitHub
 Releases** page (no Python, no setup — it opens the viewer in its own window):
-`OwnVoiceReader-x86_64.AppImage` (plus `ownvoicereader_0.1.0_amd64.deb`, the
-one-click **Ubuntu/Debian** installer) on **Linux**, `OwnVoiceReader-Setup-x86_64.exe`
+`OwnVoiceReader-x86_64.AppImage` (plus `ownvoicereader_<ver>_amd64.deb`, the
+one-click **Ubuntu/Debian** installer — its filename carries the release version,
+read from `pyproject.toml`) on **Linux**, `OwnVoiceReader-Setup-x86_64.exe`
 on **Windows**, and `OwnVoiceReader-arm64.dmg` on **macOS (Apple Silicon only)**.
 
 > **Got an Intel Mac?** The macOS `.dmg` is arm64 and won't run on Intel. Use the
@@ -118,7 +139,8 @@ on **Windows**, and `OwnVoiceReader-arm64.dmg` on **macOS (Apple Silicon only)**
 > `pip install "ownvoicereader[server,ocr,vision]"`, then
 > `ownvoicereader paper.pdf` (opens the browser) or
 > `ownvoicereader paper.pdf --no-browser` (headless). You lose only the native
-> window — the voice, OCR, and vision are identical. See the README's *Desktop app*.
+> window — the voice, OCR, and vision are identical. See the README's
+> *Get the native app (M6)*.
 
 ---
 

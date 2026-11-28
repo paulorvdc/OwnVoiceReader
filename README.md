@@ -15,13 +15,21 @@ open a PDF directly — that path exists for headless / CI use
 
 ---
 
+![OwnVoiceReader — "your model, your voice, your machine"](ownvoicereader/viewer/imgs/ownvoicereader-banner-dark.svg)
+
+---
+
 ## Status
 
-This is at **Milestone M2 + M2.5 + M3 + M4** — figures/tables are explained at
-their first reference, an **optional** local vision LLM describes them (M2.5),
-**scanned papers are read via OCR** (M3), and **your model/voice/style/local-only/Ollama
-host are saved to a config file and switch live** (M4). M0–M1 closed; M2.5–M4 done and
-listenable. What works today:
+**OwnVoiceReader is at `v0.2.0` — the initial build plan (M0–M6) is complete.**
+Every milestone in [`BUILD_PLAN.md`](BUILD_PLAN.md) is done and listenable. **`v0.2.0`**
+ships the two features that finish the plan — **M5**, the high-contrast, low-vision-first
+**UI revamp**, and **M6**, the cross-platform **native desktop binaries** — a single,
+self-contained, **offline** installer per OS that opens the viewer in its **own native
+window** while keeping the web app. **Every feature from `v0.1.0` still works**
+(voice-first reading, OCR, optional vision, live config); M5 + M6 are *new* capabilities
+layered on top of it, which is why this bumps to the next **minor** rather than a patch.
+What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port
   **6767**) and opens your browser to a clean viewer.
@@ -80,24 +88,73 @@ listenable. What works today:
   (6767)** that falls back to a free port if busy, local-only by
   default. Provider secrets are read from the OS environment **by name only**
   (never printed, never written to disk) — see *Security*.
+- ✅ **Low-vision-first UI revamp** (M5): a high-contrast, **lyrics-style**
+  follow-along reader — the cue being *heard* enlarged and centred with dimmed
+  neighbours, a one-button **theme cycler** (light high-contrast *default* → dark
+  high-contrast → **Dracula**), a responsive **settings side bar** (drag-drop,
+  voice + style, the vision group, local-only + **💾 Save**), and the markdown of the
+  table/figure being explained shown alongside.
+- ✅ **Native desktop binaries** (M6 — the other headline feature of `v0.2.0`): a
+  **single, self-contained, offline** package per OS (**AppImage** + a native
+  **`.deb`** on Linux, a real **`.dmg`** on macOS, an **`.exe`** on Windows) that
+  opens the viewer in its **own native window** while keeping the web app — one
+  executable, no Python, no folder to handle. The macOS `.dmg` is **Apple Silicon
+  only** (Intel Macs use the command-line version). See *Get the native app (M6)*
+  below.
 
-What's **not here yet** (later milestones, see `BUILD_PLAN.md`):
-
-- 🔜 **M5** UI revamp: a high-contrast, **low-vision-first** reader UI (a light
-  default, a dark high-contrast option, and a Dracula theme), a lyrics-style
-  now-reading / transcript, and the markdown of the table/figure being explained
-  shown alongside.
-- ✅ **M6** packaging: a cross-platform desktop binary — a **single, self-contained,
-  offline** package per OS (**AppImage** + a native **`.deb`** on Linux, a real
-  **`.dmg`** on macOS, an **`.exe`** on Windows) that opens the viewer in its **own
-  native window** while keeping the web app. The macOS `.dmg` is **Apple Silicon
-  only** (Intel Macs use the command-line version — see *Desktop app (M6)*).
+The **initial build plan (M0–M6) is complete** — nothing in it remains. The locked
+design decisions (A1–A13) and ideas *beyond* the plan live in `BUILD_PLAN.md`.
 
 > **Voice engine:** M1 uses **Piper** as the local voice
 > (`en_US-lessac-medium`, 22050 Hz). espeak-ng was the plan's first choice but
 > could not be provisioned on this machine (see `BUILD_PLAN.md` M1 note); the
 > `TtsEngine` abstraction still auto-selects espeak-ng if a binary ever appears.
 > Piper is the **only** cloud-free TTS in core — no cloud TTS is used.
+
+---
+
+## Get the native app (M6) — one click, no Python
+
+A **cross-platform desktop binary** ships on the **GitHub Releases** page (built by
+`.github/workflows/build.yml`, one per OS). Each is a **single, self-contained,
+offline** package — no Python, no setup: the whole app (core + vision + ocr + the
+windowed host + a bundled voice) is inside, and it re-runs *itself* for the Piper
+TTS subprocess, so there is one executable, not a folder. The app opens the viewer
+in **its own native window**; the browser is a *loud* last resort for the rare case
+no window can open. Pick the row for your OS, download it from the release, and run
+it:
+
+| OS | Package | Install |
+|---|---|---|
+| **Linux** | `OwnVoiceReader-x86_64.AppImage` — run it anywhere, no install | `chmod +x …` then run / double-click |
+| **Linux — Ubuntu/Debian** | `ownvoicereader_<ver>_amd64.deb` — the native one-click installer | double-click → *Ubuntu Software* / *GDebi* |
+| **macOS — Apple Silicon** | `OwnVoiceReader-arm64.dmg` — a real `.app` | double-click → drag to *Applications* |
+| **Windows** | `OwnVoiceReader-Setup-x86_64.exe` — the Inno Setup installer | double-click → wizard |
+
+The **`.deb`** is the true one-click on **Ubuntu/Debian**: it installs the app and
+adds a menu entry + a PDF association. The **AppImage** is the run-anywhere fallback
+on other Linux distros — it needs **FUSE** (present on modern distros); if it won't
+launch, mark it executable with `chmod +x OwnVoiceReader-x86_64.AppImage` or run it
+with `APPIMAGE_EXTRACT_AND_RUN=1`. The **`.deb` filename carries the release version**
+(read once from `pyproject.toml`, never hardcoded); the `.AppImage` / `.dmg` / `.exe`
+names carry no version.
+
+> ### ⚠️ macOS is Apple Silicon (arm64) only
+>
+> The macOS `.dmg` is an **arm64** `.app`; it runs on **M-series** (Apple Silicon)
+> Macs and will **not** run on an **Intel** Mac (the binary has no x86_64 slice).
+>
+> **Got an Intel Mac? Use the command-line version — it works on any architecture:**
+>
+> ```bash
+> pip install "ownvoicereader[server,ocr,vision]"   # the app + the extras
+> ownvoicereader path/to/paper.pdf                   # opens the viewer in your browser
+> ownvoicereader path/to/paper.pdf --no-browser      # headless, no browser
+> ```
+>
+> On an Intel Mac the viewer runs in your **browser** (the app's last-resort path);
+> you lose only the *native window*. Everything else — the local Piper voice, OCR,
+> optional vision, local-only — is identical.
 
 ---
 
@@ -279,48 +336,6 @@ local_only: true
 
 ---
 
-## Desktop app (M6) — the native installers
-
-A **cross-platform desktop binary** ships on the **GitHub Releases** page (built by
-`.github/workflows/build.yml`, one per OS). Each is a **single, self-contained,
-offline** package — no Python, no setup: the whole app (core + vision + ocr + the
-windowed host + a bundled voice) is inside, and it re-runs *itself* for the Piper
-TTS subprocess, so there is one executable, not a folder. The app opens the viewer
-in **its own native window**; the browser is a *loud* last resort for the rare case
-no window can open.
-
-| OS | Package | Install |
-|---|---|---|
-| **Linux** | `OwnVoiceReader-x86_64.AppImage` — run it anywhere, no install | `chmod +x …` then run / double-click |
-| **Linux — Ubuntu/Debian** | `ownvoicereader_0.1.0_amd64.deb` — the native one-click installer | double-click → *Ubuntu Software* / *GDebi* |
-| **macOS — Apple Silicon** | `OwnVoiceReader-arm64.dmg` — a real `.app` | double-click → drag to *Applications* |
-| **Windows** | `OwnVoiceReader-Setup-x86_64.exe` — the Inno Setup installer | double-click → wizard |
-
-The **`.deb`** is the true one-click on **Ubuntu/Debian**: it installs the app and
-adds a menu entry + a PDF association. The **AppImage** is the run-anywhere fallback
-on other Linux distros — it needs **FUSE** (present on modern distros); if it won't
-launch, mark it executable with `chmod +x OwnVoiceReader-x86_64.AppImage` or run it
-with `APPIMAGE_EXTRACT_AND_RUN=1`.
-
-> ### ⚠️ macOS is Apple Silicon (arm64) only
->
-> The macOS `.dmg` is an **arm64** `.app`; it runs on **M-series** (Apple Silicon)
-> Macs and will **not** run on an **Intel** Mac (the binary has no x86_64 slice).
->
-> **Got an Intel Mac? Use the command-line version — it works on any architecture:**
->
-> ```bash
-> pip install "ownvoicereader[server,ocr,vision]"   # the app + the extras
-> ownvoicereader path/to/paper.pdf                   # opens the viewer in your browser
-> ownvoicereader path/to/paper.pdf --no-browser      # headless, no browser
-> ```
->
-> On an Intel Mac the viewer runs in your **browser** (the app's last-resort path);
-> you lose only the *native window*. Everything else — the local Piper voice, OCR,
-> optional vision, local-only — is identical.
-
----
-
 ## Run
 
 ```bash
@@ -495,6 +510,8 @@ still is.
 ## Roadmap
 
 See `BUILD_PLAN.md` for the full milestone plan (M0–M6) and the locked design
-decisions (A1–A13). **v1 = M0–M5**; **M6 (packaging — hardening first, then the
-cross-platform binary)** is post-v1. The vision LLM (M2.5) is optional
+decisions (A1–A13). The **initial build plan is complete**: every milestone M0–M6
+is done — including **M5** (the high-contrast, low-vision-first UI revamp) and **M6**
+(cross-platform packaging), both shipped in **`v0.2.0`** — so there is no milestone
+left in the plan. The vision LLM (M2.5) is optional
 throughout — the reader runs fully without it (see *(Optional) Vision LLM*).
