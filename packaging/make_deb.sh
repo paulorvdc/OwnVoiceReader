@@ -15,7 +15,22 @@ ONEDIR="$ROOT/dist/OwnVoiceReader"
 OUTDIR="$ROOT/dist"
 DEBDIR="$ROOT/build/deb"
 APP="ownvoicereader"        # .deb package name (lowercase, the dpkg convention)
-VERSION="0.1.0"
+# The .deb version is the single source of truth in pyproject.toml ([project].version);
+# parse it here so the installer filename tracks the package version (never hardcoded
+# in this script — a bump in pyproject.toml propagates automatically).
+VERSION="$(cd "$ROOT" && python - <<'PY'
+import re, pathlib, sys
+txt = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+m = re.search(r'(?m)^version\s*=\s*"([^"]+)"', txt)
+if not m:
+    sys.exit("error: could not read project version from pyproject.toml")
+print(m.group(1))
+PY
+)"
+if [ -z "$VERSION" ]; then
+  echo "error: could not read the version from $ROOT/pyproject.toml" >&2
+  exit 1
+fi
 # dpkg arch name (amd64 / arm64); differs from the AppImage's x86_64 spelling.
 ARCH="$(dpkg --print-architecture)"
 DST="$OUTDIR/${APP}_${VERSION}_${ARCH}.deb"

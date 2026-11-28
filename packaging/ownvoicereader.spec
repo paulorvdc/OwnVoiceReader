@@ -29,6 +29,7 @@ The console is controllable via ``OV_CONSOLE`` (1 = a console window for
 """
 
 import os
+import re
 import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files
@@ -39,7 +40,16 @@ VIEWER = os.path.join(REPO, "ownvoicereader", "viewer")
 VOICE = os.path.join(REPO, "ownvoicereader", "voice", "models")
 
 IS_DARWIN = sys.platform == "darwin"
-APP_VERSION = "0.1.0"
+
+# The version is the single source of truth in pyproject.toml ([project].version).
+# It is parsed here with the SAME regex make_deb.sh and make_installer.ps1 use, so the
+# bundle's internal version matches the .deb / .exe installers — nothing hardcodes it.
+# The build always runs from the repo root, so pyproject.toml is always at hand.
+_pm = re.search(
+    r'(?m)^version\s*=\s*"([^"]+)"',
+    open(os.path.join(REPO, "pyproject.toml"), encoding="utf-8").read(),
+)
+APP_VERSION = _pm.group(1) if _pm else "0.0.0"
 
 # console=1 (debuggable) for local builds; the release GUI build sets OV_CONSOLE=0.
 CONSOLE = os.environ.get("OV_CONSOLE", "1") == "1"

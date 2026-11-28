@@ -4,8 +4,10 @@
 # the bundled Piper voice) and ships, per OS, ONE native package (a single file, no
 # folder for the user to handle):
 #   * Linux  -> OwnVoiceReader-x86_64.AppImage  (run it anywhere, no install) AND
-#               ownvoicereader_0.1.0_amd64.deb   (the native one-click Ubuntu/Debian
-#                                               installer: double-click -> install)
+#               ownvoicereader_<ver>_amd64.deb   (the native one-click Ubuntu/Debian
+#                                               installer: double-click -> install;
+#                                               <ver> is read from pyproject.toml by
+#                                               make_deb.sh — never hardcoded here)
 #   * macOS  -> OwnVoiceReader-<arch>.dmg        (a .app + /Applications, drag-to-install)
 #   * Windows-> OwnVoiceReader-Setup-x86_64.exe  (a single Inno Setup installer)
 #
@@ -167,10 +169,12 @@ jobs:
           # the matching one was produced, or it would have failed the job).
           name: package-${{ runner.os }}
           if-no-files-found: ignore
-          # Each OS produces exactly one native package; the others are skipped.
+          # Each OS produces exactly one native package; the others are skipped. The
+          # .deb name carries the version (read from pyproject.toml by make_deb.sh), so a
+          # glob keeps the path in sync no matter what that version is.
           path: |
             dist/OwnVoiceReader-x86_64.AppImage
-            dist/ownvoicereader_0.1.0_amd64.deb
+            dist/ownvoicereader_*.deb
             dist/OwnVoiceReader-arm64.dmg
             dist/OwnVoiceReader-Setup-x86_64.exe
 

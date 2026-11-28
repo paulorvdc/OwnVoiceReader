@@ -12,6 +12,16 @@ $repo = Split-Path -Parent $PSScriptRoot          # repo root (packaging/ is one
 $iss  = Join-Path $PSScriptRoot "installer.iss"
 $dist = Join-Path $repo "dist"
 
+# The installer version is the single source of truth in pyproject.toml
+# ([project].version); parse it here and pass it to ISCC as a preprocessor define,
+# so it is NEVER hardcoded in this script or in installer.iss — a bump in
+# pyproject.toml propagates to the built .exe automatically.
+$verFile  = Join-Path $repo "pyproject.toml"
+$verMatch = Select-String -Path $verFile -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
+if (-not $verMatch) { throw "could not read project version from $verFile" }
+$ver = $verMatch.Matches[0].Groups[1].Value
+Write-Host "installer version (from pyproject.toml): $ver"
+
 # 1) Find ISCC: the common install locations, then PATH.
 $iscc = $null
 $candidates = @(
@@ -37,12 +47,14 @@ if (-not $iscc) {
   }
 }
 
-Write-Host "Compiling $iss with $iscc"
+Write-Host "Compiling $iss with $iscc (AppVersion=$ver)"
 # Capture the FULL ISCC output: its "Compiler engine version: Inno Setup X.Y.Z" line
 # identifies the exact ISCC the runner got (the choco-latest 6.7.1 as of 2026-11 rejects
 # some optional [Setup] directives, so installer.iss is kept minimal), and on failure the
-# full error shows in the logs instead of a bare exit code.
-$compileLog = & $iscc $iss 2>&1
+# full error shows in the logs instead of a bare exit code. The /DAppVersion define feeds
+# the version (read from pyproject.toml above) into installer.iss's AppVersion field.
+$verDefine = "/DAppVersion=`"$ver`""
+$compileLog = & $iscc $verDefine $iss 2>&1
 $compileLog | ForEach-Object { Write-Host "  $_" }
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed (exit $LASTEXITCODE); see the log above. An 'Unrecognized [Setup] section directive' means the runner's ISCC is too new for that optional directive — either the .iss is already minimal (drop the directive), or pin a stable ISCC: `choco install innosetup --version=<stable>`."

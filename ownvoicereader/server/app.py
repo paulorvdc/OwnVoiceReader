@@ -28,6 +28,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .. import __version__
 from ..config import Config
 from ..model import ReadingDocument
 from .api import build_api_router, load_document_by_path, get_tts_engine
@@ -88,7 +89,7 @@ def create_app(state: ServerState) -> FastAPI:
     app = FastAPI(
         title="OwnVoiceReader",
         description="your model, your voice, your machine",
-        version="0.1.0",
+        version=__version__,
     )
 
     # JSON API + WebSocket transport
