@@ -246,10 +246,18 @@ import glob as _glob
 # uses) never loads the QML/Quick data — confirmed: the window renders without it.
 for _qt in _glob.glob(os.path.join(OUTPUT_ROOT, "**", "PySide6", "Qt", "qml"), recursive=True):
     if os.path.isdir(_qt):
-        _mb = sum(os.path.getsize(os.path.join(r, f))
-                  for r, _d, fs in os.walk(_qt) for f in fs) / 1e6
+        # Size is for the log only; rmtree is the real work. Skip broken symlinks / removed
+        # files — PyInstaller leaves dangling QML module refs (e.g. QtWebSockets/qmldir) —
+        # so a cosmetic size computation can never crash the build.
+        _mb = 0.0
+        for _r, _d, _fs in os.walk(_qt):
+            for _f in _fs:
+                try:
+                    _mb += os.path.getsize(os.path.join(_r, _f))
+                except OSError:
+                    pass
         _shutil.rmtree(_qt, ignore_errors=True)
-        print(f"trimmed PySide6/Qt/qml ({_mb:.0f} MB)")
+        print(f"trimmed PySide6/Qt/qml ({_mb / 1e6:.0f} MB)")
 
 # Qt/translations: trim the Qt UI *.qm files but KEEP qtwebengine_locales/ —
 # Chromium's locale .pak files, which QtWebEngine loads at start (dropping it makes
