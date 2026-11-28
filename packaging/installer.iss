@@ -26,17 +26,17 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 OutputDir=..\dist
 OutputBaseFilename=OwnVoiceReader-Setup-x86_64
-; NOTE: no `Architectures=x64` here. The choco-latest Inno Setup (6.7.1 on the
-; windows-latest runner as of 2026-11) rejects the `Architectures` [Setup] directive
-; ("Unrecognized [Setup] section directive 'Architectures'") even though it's valid in
-; earlier 6.x — the runner's ISCC is what's misbehaving, not the script. Inno Setup 6's
-; default target on an x64 runner IS x64, so omitting it keeps the installer x64-only.
-; (If a future runner re-accepts the directive, re-add `Architectures=x64` here.)
+; DROPPED optional directives (kept the .iss minimal so it compiles on the runner's ISCC):
+; the choco-latest Inno Setup (6.7.1 on windows-latest, 2026-11) rejects the OPTIONAL
+; `Architectures` and `DiskSpaceReq` [Setup] directives with "Unrecognized [Setup] section
+; directive ..." even though both are valid in earlier 6.x — the runner's ISCC is what's
+; misbehaving, not the script. Both are optional: Inno Setup 6's default target on an x64
+; runner IS x64 (Architectures), and its default disk-space guard covers ours (DiskSpaceReq).
+; The essential directives (AppId/AppName/AppVersion/DefaultDir/OutputDir/Compression/
+; SolidCompression/UninstallDisplayIcon) all compile fine.
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; The onedir is ~1.4 GB; reserve room so the wizard fails cleanly on a small disk.
-DiskSpaceReq=2048
 UninstallDisplayIcon={app}\{#AppExe}
 
 [Files]

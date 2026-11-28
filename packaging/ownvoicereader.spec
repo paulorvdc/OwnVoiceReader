@@ -213,6 +213,16 @@ if IS_DARWIN:
         info_plist=info_plist,
     )
     OUTPUT_ROOT = os.path.join(DISTPATH, "OwnVoiceReader.app")
+    # Some PyInstaller builds / OSes drop the .app extension on the bundle dir. Without
+    # it the bootloader does NOT recognize the folder as an .app, so it looks for the
+    # Python runtime in the one-dir location (Contents/MacOS/_internal/) instead of the
+    # .app's (Contents/Resources/_internal/) and fails with "_internal/Python not found"
+    # (exactly the CI symptom). Restore the .app extension if a bare dir was produced.
+    if not os.path.isdir(OUTPUT_ROOT):
+        _bare = os.path.join(DISTPATH, "OwnVoiceReader")
+        if os.path.isdir(_bare):
+            os.rename(_bare, OUTPUT_ROOT)
+            print(f"restored .app extension: {_bare} -> {OUTPUT_ROOT}")
 else:
     coll = COLLECT(
         exe,

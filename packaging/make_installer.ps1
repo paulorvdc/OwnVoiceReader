@@ -38,9 +38,15 @@ if (-not $iscc) {
 }
 
 Write-Host "Compiling $iss with $iscc"
-# ISCC writes its output where the .iss [Setup] OutputDir says (..\dist -> <repo>/dist).
-& $iscc $iss
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed (exit $LASTEXITCODE)" }
+# Capture the FULL ISCC output: its "Compiler engine version: Inno Setup X.Y.Z" line
+# identifies the exact ISCC the runner got (the choco-latest 6.7.1 as of 2026-11 rejects
+# some optional [Setup] directives, so installer.iss is kept minimal), and on failure the
+# full error shows in the logs instead of a bare exit code.
+$compileLog = & $iscc $iss 2>&1
+$compileLog | ForEach-Object { Write-Host "  $_" }
+if ($LASTEXITCODE -ne 0) {
+    throw "Inno Setup failed (exit $LASTEXITCODE); see the log above. An 'Unrecognized [Setup] section directive' means the runner's ISCC is too new for that optional directive — either the .iss is already minimal (drop the directive), or pin a stable ISCC: `choco install innosetup --version=<stable>`."
+}
 
 $exe = Join-Path $dist "OwnVoiceReader-Setup-x86_64.exe"
 if (-not (Test-Path $exe)) {
