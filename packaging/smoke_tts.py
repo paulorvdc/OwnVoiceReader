@@ -33,11 +33,16 @@ def _main_binary() -> Path | None:
     onedir = DIST / APP / (f"{APP}.exe" if is_win else APP)
     if onedir.exists():
         return onedir
-    # macOS: a .app -> dist/OwnVoiceReader.app/Contents/MacOS/OwnVoiceReader.
+    # macOS: a real .app -> dist/OwnVoiceReader.app/Contents/MacOS/OwnVoiceReader. A
+    # packaging quirk can also drop the .app extension (a bare dist/OwnVoiceReader/ with
+    # a Contents/MacOS + Contents/Resources structure), so look for either form.
     if sys.platform == "darwin":
-        app_bin = DIST / f"{APP}.app" / "Contents" / "MacOS" / APP
-        if app_bin.exists():
-            return app_bin
+        for base in (DIST / f"{APP}.app", DIST / APP):
+            app_bin = base / "Contents" / "MacOS" / APP
+            if app_bin.exists():
+                return app_bin
+        for cand in DIST.rglob(f"Contents/MacOS/{APP}"):
+            return cand
     # Fall back: any matching executable under dist/.
     for cand in DIST.rglob(f"{APP}.exe" if is_win else APP):
         if cand.is_file() and cand.name in (APP, f"{APP}.exe"):

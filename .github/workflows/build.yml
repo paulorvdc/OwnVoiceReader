@@ -112,6 +112,12 @@ jobs:
         # branches on the platform; the same command drives both.
         run: pyinstaller --noconfirm --clean packaging/ownvoicereader.spec
 
+      - name: Diagnose the build output (layout + tool versions)
+        # Reveal the on-disk layout + the exact tool versions, so a platform-specific
+        # packaging quirk (a malformed .app, a missing _internal/) shows up in the logs
+        # *here* instead of as a cryptic failure three steps later. Shell-agnostic.
+        run: python packaging/diagnose_build.py
+
       - name: Smoke — the bundled Piper synthesizes audio
         # Proves the self-contained TTS path end-to-end (the core value), on every OS,
         # by running the single binary in its Piper mode (smoke_tts.py finds the

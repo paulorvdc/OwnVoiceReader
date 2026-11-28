@@ -16,10 +16,8 @@
 
 [Setup]
 ; A fixed GUID identifies the app for uninstall; keep it stable across versions.
-; No braces: Inno Setup 6's AppId takes any unique string. The {{...}} wrapping is a
-; legacy Windows-registry convention, and an unbalanced one (two '{' , one '}') puts the
-; ISPP preprocessor in error-recovery mode, which misreports the *next* directive
-; ("Unrecognized [Setup] section directive Architectures") even though it's valid.
+; No braces: AppId takes any unique string (the {{...}} wrapping is a legacy
+; Windows-registry convention, not required in Inno Setup 6).
 AppId=B2F4C8A1-7D3E-4A9C-9E2B-1F6A3C5D8E01
 AppName={#AppName}
 AppVersion=0.1.0
@@ -28,7 +26,12 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 OutputDir=..\dist
 OutputBaseFilename=OwnVoiceReader-Setup-x86_64
-Architectures=x64
+; NOTE: no `Architectures=x64` here. The choco-latest Inno Setup (6.7.1 on the
+; windows-latest runner as of 2026-11) rejects the `Architectures` [Setup] directive
+; ("Unrecognized [Setup] section directive 'Architectures'") even though it's valid in
+; earlier 6.x — the runner's ISCC is what's misbehaving, not the script. Inno Setup 6's
+; default target on an x64 runner IS x64, so omitting it keeps the installer x64-only.
+; (If a future runner re-accepts the directive, re-add `Architectures=x64` here.)
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
