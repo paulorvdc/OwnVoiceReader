@@ -505,6 +505,20 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
     (`pip install "ownvoicereader[server,ocr,vision]"` then `ownvoicereader [paper.pdf]`,
     browser or `--no-browser`) — documented in the README *Get the native app (M6)* +
     quickstart §2.4 so an Intel user finds the path.
+  - _**macOS first-launch (Gatekeeper)** (the user's call): the `.dmg` is a community
+    release — **not signed/notarized by a known Apple developer** — so macOS blocks the
+    **first** launch. The docs **lead with the no-terminal path** — *System Settings →
+    Privacy & Security → "Open Anyway"* (the route for *"cannot be opened… Apple cannot
+    check it"*) — and keep `xattr -cr /Applications/OwnVoiceReader.app` as the
+    **fallback** (mandatory for the *"is damaged… move to the Trash"* variant, which
+    shows **no** "Open Anyway" button; it works for both, so it's the reliable floor on
+    any macOS). Since **`v0.2.1`** the CI build also **ad-hoc signs** the `.app`
+    (`codesign --force --deep --sign -`, `build.yml`, macOS runner, *before* the `.dmg`
+    step, so the signature survives `make_dmg.sh`'s `cp -a`), downgrading the "damaged"
+    case to the GUI-handled one — so most users never need the terminal. A prompt-free
+    first launch would need Developer ID + Apple notarization (a paid program) — out of
+    scope for a community release. Documented in the README *Get the native app (M6)* +
+    quickstart §2.4._
   - _**CI matrix** (`.github/workflows/build.yml`): `test` (ubuntu, the full suite) →
     `build` (ubuntu/macos/windows, each its native installer + a TTS smoke) → `release`
     (publishes on a `v*` tag; a `workflow_dispatch` builds + uploads without publishing).

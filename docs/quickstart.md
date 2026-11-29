@@ -12,10 +12,13 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.2.0` — the initial build plan (M0–M6) is complete, so the native
-> binaries ship here.** Both finishing milestones — **M5** (the low-vision-first UI
-> revamp) and **M6** (the native installers) — are in this release. Every feature from
-> `v0.1.0` still works; M5 + M6 are new on top of it.
+> **This is `v0.2.1` — the initial build plan (M0–M6) is complete** (shipped in
+> **`v0.2.0`**); **`v0.2.1`** is a **macOS install-experience** follow-up. Both
+> finishing milestones — **M5** (the low-vision-first UI revamp) and **M6** (the native
+> installers) — are in this release, so the native binaries ship here. Every feature
+> from `v0.1.0` still works; M5 + M6 are new on top of it. **On macOS the `.app` is now
+> ad-hoc code-signed, so a first launch offers the no-terminal *System Settings →
+> "Open Anyway"* path (with `xattr -cr` as the fallback — see §2.4).**
 >
 > **Two ways to install — pick one:**
 >
@@ -142,22 +145,24 @@ on **Windows**, and `OwnVoiceReader-arm64.dmg` on **macOS (Apple Silicon only)**
 > window — the voice, OCR, and vision are identical. See the README's
 > *Get the native app (M6)*.
 
-> **First launch on macOS — clear the quarantine flag (do this).** The `.dmg` is a
-> community release — **not code-signed / notarized by a known Apple developer** — so
-> macOS *Gatekeeper* blocks the **first** launch, either *"…cannot be opened because
-> Apple cannot check it"* **or** *"is damaged… move it to the Trash."* Fix it once in
-> **Terminal**, after dragging `OwnVoiceReader.app` into *Applications*:
+> **First launch on macOS — allow it in System Settings (no terminal).** The `.dmg` is
+> a community release (**not code-signed / notarized by a known Apple developer**), so
+> *Gatekeeper* blocks the **first** launch — *expected*, not a defect. Drag
+> `OwnVoiceReader.app` into *Applications* and double-click it; when it's blocked, go
+> to **System Settings → Privacy & Security** and click **"Open Anyway"** for
+> *OwnVoiceReader*, then launch again — the path for *"…cannot be opened… Apple cannot
+> check it"* (**since `v0.2.1` the `.app` is ad-hoc signed, so this is the common
+> case**).
+>
+> **Fallback — Terminal, one line** (if *no* "Open Anyway" button shows, e.g. you get
+> *"is damaged… move it to the Trash"* — that variant has **no** GUI option), after the
+> app is in *Applications*:
 >
 > ```bash
 > xattr -cr /Applications/OwnVoiceReader.app
 > ```
 >
-> `-c` clears *all* extended attributes (the `com.apple.quarantine` flag) and `-r`
-> makes it apply *recursively* through the whole `.app`; then it opens on every
-> launch. **Note:** for the *"is damaged"* message, *System Settings → Privacy &
-> Security* shows **no** "Open Anyway" option, so this command is the **only** way to
-> run it (the *"Apple cannot check it"* case *also* offers an *Open Anyway* button —
-> `xattr -cr` works for both).
+> Works for **both** variants; `xattr -cr` is the reliable floor on any macOS version.
 
 ---
 

@@ -21,14 +21,19 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.2.0` — the initial build plan (M0–M6) is complete.**
+**OwnVoiceReader is at `v0.2.1` — the initial build plan (M0–M6) is complete**
+(shipped in **`v0.2.0`**); **`v0.2.1`** is a **macOS install-experience** follow-up.
 Every milestone in [`BUILD_PLAN.md`](BUILD_PLAN.md) is done and listenable. **`v0.2.0`**
-ships the two features that finish the plan — **M5**, the high-contrast, low-vision-first
+shipped the two features that finish the plan — **M5**, the high-contrast, low-vision-first
 **UI revamp**, and **M6**, the cross-platform **native desktop binaries** — a single,
 self-contained, **offline** installer per OS that opens the viewer in its **own native
-window** while keeping the web app. **Every feature from `v0.1.0` still works**
-(voice-first reading, OCR, optional vision, live config); M5 + M6 are *new* capabilities
-layered on top of it, which is why this bumps to the next **minor** rather than a patch.
+window** while keeping the web app. **`v0.2.1`** hardens that macOS install: the `.dmg`'s
+`.app` is now **ad-hoc code-signed** in CI, so a first launch offers the no-terminal
+**System Settings → "Open Anyway"** path instead of the terminal-only *"is damaged"*
+case (the docs lead to that button, with `xattr -cr` as the fallback). **Every feature
+from `v0.1.0` still works** (voice-first reading, OCR, optional vision, live config);
+M5 + M6 are *new* capabilities layered on top, which is why the plan-completing release
+was the **minor** bump (`0.2.0`) and this fix is the **patch** on top of it (`0.2.1`).
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port
@@ -99,8 +104,10 @@ What works today:
   **`.deb`** on Linux, a real **`.dmg`** on macOS, an **`.exe`** on Windows) that
   opens the viewer in its **own native window** while keeping the web app — one
   executable, no Python, no folder to handle. The macOS `.dmg` is **Apple Silicon
-  only** (Intel Macs use the command-line version). See *Get the native app (M6)*
-  below.
+  only** (Intel Macs use the command-line version). **As of `v0.2.1`** the macOS
+  `.app` is **ad-hoc code-signed**, so first launch offers the no-terminal *System
+  Settings → "Open Anyway"* path (with `xattr -cr` as the fallback). See *Get the
+  native app (M6)* below.
 
 The **initial build plan (M0–M6) is complete** — nothing in it remains. The locked
 design decisions (A1–A13) and ideas *beyond* the plan live in `BUILD_PLAN.md`.
@@ -156,32 +163,34 @@ names carry no version.
 > you lose only the *native window*. Everything else — the local Piper voice, OCR,
 > optional vision, local-only — is identical.
 
-> ### ⚠️ First launch on macOS — clear the quarantine flag (do this)
+> ### ⚠️ First launch on macOS — allow it in System Settings (no terminal)
 >
 > The macOS `.dmg` is a **community release — not code-signed or notarized by a
-> known Apple developer** — so macOS *Gatekeeper* **blocks the first launch**.
-> Depending on your macOS version you'll see **one of two** messages:
+> known Apple developer** — so *Gatekeeper* **blocks the very first launch**. That's
+> *expected*, not a defect: the app is fully local/offline. You allow it **once**; it
+> then opens normally on every later launch.
 >
-> - *"…cannot be opened because Apple cannot check it for malicious software,"* **or**
-> - *"[App] is damaged and can't be opened. You should move it to the Trash."*
+> **Preferred — no terminal.** Drag `OwnVoiceReader.app` into *Applications* and
+> double-click it; when it's blocked, open **System Settings → Privacy & Security**
+> and click the **"Open Anyway"** button that appears for *OwnVoiceReader* near the
+> bottom, then launch it again. This is the path for the
+> *"…cannot be opened because Apple cannot check it for malicious software"* message —
+> and **since `v0.2.1` the `.app` is ad-hoc code-signed, so this is the case most
+> users hit.**
 >
-> In **both** cases the app itself is **fine** (it's fully local/offline): the block
-> is just the *quarantine* flag macOS stamps on anything downloaded. Clear it once,
-> in **Terminal**, **after** you've dragged `OwnVoiceReader.app` into *Applications*:
+> **Fallback — Terminal, one line** (use this if *no* "Open Anyway" button shows, e.g.
+> you get *"[App] is damaged and can't be opened. You should move it to the
+> Trash."* — that variant offers **no** GUI option). Run it **after** the app is in
+> *Applications*:
 >
 > ```bash
 > xattr -cr /Applications/OwnVoiceReader.app
 > ```
 >
-> `-c` clears *all* extended attributes (the `com.apple.quarantine` flag) and `-r`
-> makes it apply *recursively* across the whole `.app` bundle; after that the app
-> opens normally on every launch.
->
-> **If you see *"is damaged and can't be opened"***: *System Settings → Privacy &
-> Security* shows **no** "Open Anyway" button for this app, so the `xattr -cr`
-> command above is the **only** way to run it. The *"Apple cannot check it"* case
-> *does* offer an *Open Anyway* button there — but `xattr -cr` works for **both**, so
-> use it regardless of macOS version.
+> `-c` clears *all* extended attributes (the `com.apple.quarantine` flag macOS stamps
+> on anything downloaded) and `-r` applies it *recursively* across the whole `.app`;
+> then open it. `xattr -cr` works for **both** error variants, so it's the reliable
+> floor on any macOS version.
 
 ---
 
