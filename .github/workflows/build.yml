@@ -114,23 +114,24 @@ jobs:
         # branches on the platform; the same command drives both.
         run: pyinstaller --noconfirm --clean packaging/ownvoicereader.spec
 
-      - name: Ad-hoc sign the .app (Gatekeeper, macOS)
+      - name: Ad-hoc sign the .app inside-out (Gatekeeper, macOS)
         if: ${{ runner.os == 'macOS' }}
         shell: bash
-        # The .app is unsigned, so a first launch trips Gatekeeper — worst case the
-        # "is damaged / move it to the Trash" error, which offers NO "Open Anyway"
-        # button. Ad-hoc signing (- = a valid signature with no Apple Developer ID)
-        # downgrades that to the "cannot be opened… Apple cannot check it" variant,
-        # which DOES offer an "Open Anyway" button in System Settings -> Privacy &
-        # Security, so most Mac users need no Terminal. The README's
-        # `xattr -cr /Applications/OwnVoiceReader.app` stays the universal fallback for
-        # both. A prompt-free first launch would need Developer ID + Apple notarization
-        # (a paid program) — out of scope for a community release. Sign *before* the
-        # .dmg step: make_dmg.sh's `cp -a` preserves the signature, so the signed .app
-        # is what the .dmg ships.
-        run: |
-          codesign --force --deep --sign - dist/OwnVoiceReader.app
-          echo "ad-hoc signature: $(codesign -dv dist/OwnVoiceReader.app 2>&1 | sed -n '1,2p')"
+        # WHY inside-out, not `codesign --deep`: --deep is deprecated and ELOOPs on
+        # PySide6's nested QML demo bundle (…/PySide6/Assistant__dot__app/… ->
+        # "Too many levels of symbolic links"). sign_macos.py instead signs the nested
+        # code objects (QtWebEngineProcess.app, the Qt6 frameworks, onnxruntime)
+        # deepest-first, then the main exe, then the outer .app last — so each seal
+        # covers the already-signed contents beneath it. Ad-hoc (-, no Developer ID)
+        # downgrades the "is damaged / move it to the Trash" case (no "Open Anyway"
+        # button) to "cannot be opened… Apple cannot check it", which DOES offer
+        # System Settings -> "Open Anyway"; the README's xattr -cr stays the universal
+        # fallback for both. A prompt-free launch needs Developer ID + notarization
+        # (paid) — out of scope for a community release. The spec's post-build trim
+        # removes the dead QML demo bundles, so the sweep is clean of the ELOOP source.
+        # Sign *before* the .dmg step: make_dmg.sh's `cp -a` preserves the signature,
+        # so the signed .app is what the .dmg ships.
+        run: python packaging/sign_macos.py
 
       - name: Diagnose the build output (layout + tool versions)
         # Reveal the on-disk layout + the exact tool versions, so a platform-specific

@@ -269,6 +269,19 @@ for _qt in _glob.glob(os.path.join(OUTPUT_ROOT, "**", "PySide6", "Qt", "qml"), r
         _shutil.rmtree(_qt, ignore_errors=True)
         print(f"trimmed PySide6/Qt/qml ({_mb / 1e6:.0f} MB)")
 
+# Nested QML *demo* apps (…/PySide6/*__dot__app — e.g. Assistant__dot__app): the Qt
+# Quick examples PySide6 ships. A Qt*Widgets* webview never loads them (confirmed:
+# zero QML/QQuick imports in ownvoicereader), so they're dead weight — and they break
+# ad-hoc signing: `codesign --deep` ELOOPs on Assistant__dot__app/Contents/MacOS/
+# Assistant ("Too many levels of symbolic links", a cyclic symlink inside the demo
+# bundle). Removing them fixes the sign and trims the bundle. PyInstaller escapes a
+# nested ".app" name as "__dot__app", so that suffix reliably marks the demos; the
+# live QtWebEngineProcess.app helper keeps its real ".app" name and is untouched.
+for _demo in _glob.glob(os.path.join(OUTPUT_ROOT, "**", "*__dot__app"), recursive=True):
+    if os.path.isdir(_demo):
+        _shutil.rmtree(_demo, ignore_errors=True)
+        print(f"trimmed nested QML demo bundle {_demo}")
+
 # Qt/translations: trim the Qt UI *.qm files but KEEP qtwebengine_locales/ —
 # Chromium's locale .pak files, which QtWebEngine loads at start (dropping it makes
 # the webview log a benign "could not find translation file for en-US.pak" warning).
