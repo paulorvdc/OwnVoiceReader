@@ -156,6 +156,33 @@ names carry no version.
 > you lose only the *native window*. Everything else — the local Piper voice, OCR,
 > optional vision, local-only — is identical.
 
+> ### ⚠️ First launch on macOS — clear the quarantine flag (do this)
+>
+> The macOS `.dmg` is a **community release — not code-signed or notarized by a
+> known Apple developer** — so macOS *Gatekeeper* **blocks the first launch**.
+> Depending on your macOS version you'll see **one of two** messages:
+>
+> - *"…cannot be opened because Apple cannot check it for malicious software,"* **or**
+> - *"[App] is damaged and can't be opened. You should move it to the Trash."*
+>
+> In **both** cases the app itself is **fine** (it's fully local/offline): the block
+> is just the *quarantine* flag macOS stamps on anything downloaded. Clear it once,
+> in **Terminal**, **after** you've dragged `OwnVoiceReader.app` into *Applications*:
+>
+> ```bash
+> xattr -cr /Applications/OwnVoiceReader.app
+> ```
+>
+> `-c` clears *all* extended attributes (the `com.apple.quarantine` flag) and `-r`
+> makes it apply *recursively* across the whole `.app` bundle; after that the app
+> opens normally on every launch.
+>
+> **If you see *"is damaged and can't be opened"***: *System Settings → Privacy &
+> Security* shows **no** "Open Anyway" button for this app, so the `xattr -cr`
+> command above is the **only** way to run it. The *"Apple cannot check it"* case
+> *does* offer an *Open Anyway* button there — but `xattr -cr` works for **both**, so
+> use it regardless of macOS version.
+
 ---
 
 ## Install

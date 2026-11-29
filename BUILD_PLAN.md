@@ -503,8 +503,8 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
   - _**macOS is Apple Silicon (arm64) only** (the user's call): the `.dmg` is an arm64
     `.app` and won't run on an Intel Mac. An Intel Mac uses the **command-line version**
     (`pip install "ownvoicereader[server,ocr,vision]"` then `ownvoicereader [paper.pdf]`,
-    browser or `--no-browser`) — documented in the README *Desktop app* + quickstart
-    §2.4 so an Intel user finds the path.
+    browser or `--no-browser`) — documented in the README *Get the native app (M6)* +
+    quickstart §2.4 so an Intel user finds the path.
   - _**CI matrix** (`.github/workflows/build.yml`): `test` (ubuntu, the full suite) →
     `build` (ubuntu/macos/windows, each its native installer + a TTS smoke) → `release`
     (publishes on a `v*` tag; a `workflow_dispatch` builds + uploads without publishing).

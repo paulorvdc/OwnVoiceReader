@@ -114,6 +114,24 @@ jobs:
         # branches on the platform; the same command drives both.
         run: pyinstaller --noconfirm --clean packaging/ownvoicereader.spec
 
+      - name: Ad-hoc sign the .app (Gatekeeper, macOS)
+        if: ${{ runner.os == 'macOS' }}
+        shell: bash
+        # The .app is unsigned, so a first launch trips Gatekeeper — worst case the
+        # "is damaged / move it to the Trash" error, which offers NO "Open Anyway"
+        # button. Ad-hoc signing (- = a valid signature with no Apple Developer ID)
+        # downgrades that to the "cannot be opened… Apple cannot check it" variant,
+        # which DOES offer an "Open Anyway" button in System Settings -> Privacy &
+        # Security, so most Mac users need no Terminal. The README's
+        # `xattr -cr /Applications/OwnVoiceReader.app` stays the universal fallback for
+        # both. A prompt-free first launch would need Developer ID + Apple notarization
+        # (a paid program) — out of scope for a community release. Sign *before* the
+        # .dmg step: make_dmg.sh's `cp -a` preserves the signature, so the signed .app
+        # is what the .dmg ships.
+        run: |
+          codesign --force --deep --sign - dist/OwnVoiceReader.app
+          echo "ad-hoc signature: $(codesign -dv dist/OwnVoiceReader.app 2>&1 | sed -n '1,2p')"
+
       - name: Diagnose the build output (layout + tool versions)
         # Reveal the on-disk layout + the exact tool versions, so a platform-specific
         # packaging quirk (a malformed .app, a missing _internal/) shows up in the logs

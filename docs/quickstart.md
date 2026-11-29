@@ -142,6 +142,23 @@ on **Windows**, and `OwnVoiceReader-arm64.dmg` on **macOS (Apple Silicon only)**
 > window — the voice, OCR, and vision are identical. See the README's
 > *Get the native app (M6)*.
 
+> **First launch on macOS — clear the quarantine flag (do this).** The `.dmg` is a
+> community release — **not code-signed / notarized by a known Apple developer** — so
+> macOS *Gatekeeper* blocks the **first** launch, either *"…cannot be opened because
+> Apple cannot check it"* **or** *"is damaged… move it to the Trash."* Fix it once in
+> **Terminal**, after dragging `OwnVoiceReader.app` into *Applications*:
+>
+> ```bash
+> xattr -cr /Applications/OwnVoiceReader.app
+> ```
+>
+> `-c` clears *all* extended attributes (the `com.apple.quarantine` flag) and `-r`
+> makes it apply *recursively* through the whole `.app`; then it opens on every
+> launch. **Note:** for the *"is damaged"* message, *System Settings → Privacy &
+> Security* shows **no** "Open Anyway" option, so this command is the **only** way to
+> run it (the *"Apple cannot check it"* case *also* offers an *Open Anyway* button —
+> `xattr -cr` works for both).
+
 ---
 
 ## 3. Run it
