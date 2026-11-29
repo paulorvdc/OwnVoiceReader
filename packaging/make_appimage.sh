@@ -55,7 +55,8 @@ fi
 # --- assemble a proper AppDir (onedir kept intact + AppRun + .desktop + icon) ----
 build_appdir() {
   rm -rf "$APPDIR"
-  mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor"
+  mkdir -p "$APPDIR/usr/share/applications" \
+           "$APPDIR/usr/share/icons/hicolor/256x256/apps"
   # Keep the onedir folder intact; the exe finds its _internal/ sibling.
   cp -a "$ONEDIR" "$APPDIR/$APP"
 
@@ -67,9 +68,12 @@ exec "$DIR/OwnVoiceReader/OwnVoiceReader" "$@"
 RUN
   chmod +x "$APPDIR/AppRun"
 
-  # .desktop entry (installed under usr/share/applications so the AppImage advertises
-  # a desktop icon + MIME association for PDFs).
-  cat > "$APPDIR/usr/share/applications/${APP}.desktop" <<'DESK'
+  # The .desktop entry. appimagetool reads the one at the AppDir *root* for the
+  # AppImage metadata (app name + icon) — a missing root .desktop is the classic
+  # "Desktop file not found, aborting" — so it lives there; a copy under
+  # usr/share/applications gives the *installed* AppImage a desktop icon + a PDF
+  # MIME association.
+  cat > "$APPDIR/${APP}.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
 Name=OwnVoiceReader
@@ -81,12 +85,13 @@ Terminal=false
 Categories=Office;Viewer;Utility;
 MimeType=application/pdf;
 DESK
+  cp "$APPDIR/${APP}.desktop" "$APPDIR/usr/share/applications/${APP}.desktop"
 
-  # The icon (appimagetool wants an `icon` at the AppDir root + a copy for the
-  # desktop entry). Use the 256px app icon if present; appimagetool accepts PNG.
+  # The icon: appimagetool auto-detects <App>.png at the AppDir root (+ a copy for the
+  # installed icon theme). Use the 256px app icon if present.
   ICON_SRC="$ROOT/ownvoicereader/viewer/imgs/ownvoicereader-icon-256.png"
   if [ -f "$ICON_SRC" ]; then
-    cp "$ICON_SRC" "$APPDIR/icon"
+    cp "$ICON_SRC" "$APPDIR/${APP}.png"
     cp "$ICON_SRC" "$APPDIR/usr/share/icons/hicolor/256x256/apps/OwnVoiceReader.png"
   fi
 }
@@ -95,7 +100,18 @@ DESK
 if [ -n "$appimagetool_bin" ]; then
   echo "building AppImage with $appimagetool_bin ..."
   build_appdir
-  "$appimagetool_bin" --appimage-compat "$APPDIR" "$OUTDIR/${APP}-${ARCH}.AppImage"
+  # The onedir is copied with `cp -a`, which preserves the build user's umask — some
+  # Qt resource dirs end up 0700, and appimagetool warns that "other" users (who run a
+  # downloaded AppImage) would hit "Permission denied". Make the whole AppDir world
+  # readable/executable (a+rX: dirs get x, files don't get x) so the packaged AppImage
+  # runs for anyone.
+  chmod -R a+rX "$APPDIR"
+  # No --appimage-compat: that flag is for the legacy type1 runtime and the modern
+  # (type2-runtime) appimagetool doesn't implement it (it errors). And this continuous
+  # build has no --desktop/--icon flags — it auto-detects the .desktop + icon from the
+  # AppDir root, which build_appdir now populates. A plain build is correct; the
+  # resulting AppImage is a standard type2 AppImage.
+  "$appimagetool_bin" "$APPDIR" "$OUTDIR/${APP}-${ARCH}.AppImage"
   chmod +x "$OUTDIR/${APP}-${ARCH}.AppImage"
   echo "done: $OUTDIR/${APP}-${ARCH}.AppImage"
 else
