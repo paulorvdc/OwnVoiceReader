@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 
 from .config import Config
@@ -77,8 +78,6 @@ def _windowed_log_path() -> "str | None":
     device). Never raises.
     """
     try:
-        import os
-
         if sys.platform == "win32":
             base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
         elif sys.platform == "darwin":
@@ -96,24 +95,53 @@ def _windowed_log_path() -> "str | None":
         return None
 
 
+def _is_null_device(stream) -> bool:
+    """True when ``stream`` is the OS null device — a *detached* menu launch's stdout.
+
+    A console-less launch has two shapes: ``sys.stdout``/``sys.stderr`` == None (a
+    windowed .exe / a dock-launched .app), *or* the OS null device (a .deb/.AppImage
+    menu entry with ``Terminal=false`` hands the child a /dev/null rather than None).
+    In the second shape the streams are not None, so a naive ``is None`` check no-ops
+    and *every* diagnostic — the banner, the window-failure message, the "handed to a
+    terminal" line — is written to /dev/null and vanishes: the user sees nothing and
+    cannot tell why the window failed (the "no fallback I can see" report). We detect
+    the null device by comparing the open file's (device, inode) to /dev/null's, so a
+    real terminal or a CI pipe (a different inode) is NOT matched — only the null device
+    is. Never raises.
+    """
+    try:
+        st = os.fstat(stream.fileno())
+        nul = os.stat(os.devnull)
+        return st.st_dev == nul.st_dev and st.st_ino == nul.st_ino
+    except Exception:
+        return False
+
+
 def ensure_stdio() -> "str | None":
     """Guarantee ``sys.stdout`` / ``sys.stderr`` are real, writable streams.
 
     A console-less launch — a frozen windowed build (PyInstaller ``--noconsole`` on
-    Windows), a .app from the dock on macOS, or an AppImage .desktop with
-    ``Terminal=false`` on Linux — runs with ``sys.stdout`` / ``sys.stderr`` == None.
-    uvicorn's default logging config calls ``sys.stdout.isatty()`` the instant its
-    ``Config`` is built, which raises ``AttributeError: 'NoneType' object has no
-    attribute 'isatty'`` and kills the app *before the window or browser can open* —
-    the Windows post-install crash. We point both at a per-user log file (so a window
-    failure leaves a trail to read) or, failing that, the OS null device, and record
-    the path in ``$OWNVOICEREADER_LOG`` for the rest of the process (incl. a re-run).
-    A no-op when a real console stream exists (the normal terminal / dev launch).
+    Windows), a .app from the dock on macOS, or an AppImage/.deb menu entry with
+    ``Terminal=false`` on Linux — has no console for uvicorn's logging config: its
+    ``Config`` calls ``sys.stdout.isatty()`` the instant it is built, which on a None
+    stream raises ``AttributeError: 'NoneType' object has no attribute 'isatty'`` and
+    kills the app *before the window or browser can open* — the Windows post-install
+    crash. On a Linux *menu* launch the streams are instead the null device (not None),
+    so no crash happens — but then the diagnostics (incl. the window-failure fallback
+    message) silently go to /dev/null and the user sees no fallback at all. We cover
+    both shapes: point both streams at a per-user log file (so a window failure leaves a
+    trail to read) or, failing that, the OS null device, and record the path in
+    ``$OWNVOICEREADER_LOG`` for the rest of the process (incl. a re-run). A no-op when a
+    real console stream exists (a tty or a CI pipe — the normal terminal / dev / ``--auto``
+    launch).
     """
     global _stdio_log_path
-    if sys.stdout is not None and sys.stderr is not None:
+    # A real terminal / dev / CI-pipe launch is untouched. A console-less launch —
+    # stdout/stderr == None OR the OS null device — has no console, so give the
+    # diagnostics a home.
+    if sys.stdout is not None and sys.stderr is not None \
+            and not _is_null_device(sys.stdout) and not _is_null_device(sys.stderr):
         return _stdio_log_path
-    import os
 
     path = _windowed_log_path()
     if path is not None:
@@ -121,9 +149,9 @@ def ensure_stdio() -> "str | None":
         os.environ["OWNVOICEREADER_LOG"] = path
     else:
         stream = open(os.devnull, "w", encoding="utf-8", errors="replace")
-    if sys.stdout is None:
+    if sys.stdout is None or _is_null_device(sys.stdout):
         sys.stdout = stream
-    if sys.stderr is None:
+    if sys.stderr is None or _is_null_device(sys.stderr):
         sys.stderr = stream
     _stdio_log_path = path
     return path

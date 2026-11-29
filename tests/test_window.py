@@ -9,10 +9,12 @@ is a last resort — both branches are covered here.
 from __future__ import annotations
 
 import json
+import sys
 import urllib.request
 
 import pytest
 
+from ownvoicereader import cli
 from ownvoicereader.config import Config
 from ownvoicereader.server.app import ServerState, _free_port, create_app
 from ownvoicereader.server import window
@@ -248,3 +250,41 @@ def test_fall_back_message_names_the_log_file(monkeypatch, capsys, tmp_path):
                                  open_browser=False, reason=RuntimeError("no window"))
     assert str(log) in capsys.readouterr().err        # the log path was surfaced
     window.stop_server(server, thread)
+
+
+# --------------------------------------------------------------------------- #
+# regression for the v0.2.1 crash "Unable to configure formatter 'default'": a
+# console-less launch (a windowed .exe / .app / a menu-launched .deb has stdout and
+# stderr == None) crashed in serve_in_thread the instant uvicorn built its logging
+# config — sys.stdout.isatty() raised AttributeError, killing the app BEFORE the window
+# could open. ensure_stdio (called at the top of BOTH entry points) must cure it, so the
+# window path builds and serves without crashing.
+# --------------------------------------------------------------------------- #
+def test_consoleless_window_path_does_not_crash_on_isatty(monkeypatch, tmp_path):
+    import uvicorn
+    monkeypatch.setattr(cli, "_windowed_log_path", lambda: str(tmp_path / "ov.log"))
+    monkeypatch.setattr(cli, "_stdio_log_path", None)
+    monkeypatch.delenv("OWNVOICEREADER_LOG", raising=False)
+    # the console-less shape: no stdout/stderr at all.
+    monkeypatch.setattr("sys.stdout", None)
+    monkeypatch.setattr("sys.stderr", None)
+
+    # Without the fix this is exactly the reported crash:
+    try:
+        uvicorn.Config(create_app(ServerState(config=Config())),
+                       host="127.0.0.1", port=0, log_level="info")
+        crashed = None
+    except Exception as exc:
+        crashed = exc
+    assert isinstance(crashed, ValueError) and "formatter" in str(crashed).lower()
+
+    # With the fix (what both entry points do first) the same path is clean:
+    cli.ensure_stdio()
+    assert sys.stdout is not None and sys.stderr is not None     # a real stream now
+    app = create_app(ServerState(config=Config()))
+    port = _free_port("127.0.0.1")
+    server, thread = window.serve_in_thread(app, "127.0.0.1", port)   # window.py:110 site
+    try:
+        assert window.wait_until_ready(f"http://127.0.0.1:{port}/", timeout=10.0) is True
+    finally:
+        window.stop_server(server, thread)

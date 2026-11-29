@@ -110,3 +110,42 @@ def test_windowed_log_path_macos(monkeypatch, tmp_path):
     assert p is not None
     assert p.endswith(osp.join("Library", "Logs", "OwnVoiceReader", "logs", "OwnVoiceReader.log"))
     assert os.path.isfile(p)
+
+
+# --------------------------------------------------------------------------- #
+# the detached menu launch: a .deb/.AppImage entry with Terminal=false hands the
+# child a /dev/null stdout/stderr (NOT None), so a naive `is None` check no-ops and
+# every diagnostic (banner, the window-failure fallback message) vanishes — the "no
+# fallback I can see" report. ensure_stdio must detect the null device and redirect.
+# --------------------------------------------------------------------------- #
+def test_ensure_stdio_redirects_null_device(monkeypatch, tmp_path):
+    log = tmp_path / "OwnVoiceReader.log"
+    monkeypatch.setattr(cli, "_windowed_log_path", lambda: str(log))
+    monkeypatch.setattr(cli, "_stdio_log_path", None)
+    devnull = open(os.devnull, "w")
+    monkeypatch.setattr("sys.stdout", devnull)
+    monkeypatch.setattr("sys.stderr", devnull)
+    monkeypatch.delenv("OWNVOICEREADER_LOG", raising=False)
+
+    ret = cli.ensure_stdio()
+    assert ret == str(log)
+    # the /dev/null streams were replaced by the writable log file:
+    assert sys.stdout is not devnull and sys.stderr is not devnull
+    assert os.environ["OWNVOICEREADER_LOG"] == str(log)
+    # diagnostics now land in the log instead of vanishing to /dev/null:
+    sys.stdout.write("diagnostic\n")
+    sys.stdout.flush()
+    assert log.read_text().startswith("diagnostic")
+    devnull.close()
+
+
+def test_is_null_device_matches_only_the_null_device(tmp_path):
+    # /dev/null itself is detected:
+    assert cli._is_null_device(open(os.devnull, "w")) is True
+    # a real, writable file is NOT the null device (a different inode):
+    with open(tmp_path / "real.log", "w") as real:
+        assert cli._is_null_device(real) is False
+    # a stream with no fileno (e.g. a captured StringIO in a test) is not the null
+    # device, and must never raise:
+    import io
+    assert cli._is_null_device(io.StringIO()) is False

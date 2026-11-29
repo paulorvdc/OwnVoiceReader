@@ -46,8 +46,18 @@ else
   URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
   if curl -fL --retry 3 -o "$CACHE/appimagetool.AppImage" "$URL" 2>/dev/null; then
     chmod +x "$CACHE/appimagetool.AppImage"
-    # The tool is itself an AppImage; --appimage-extract makes it runnable in place.
-    "$CACHE/appimagetool.AppImage" --appimage-extract >/dev/null 2>&1 || true
+    # The tool is itself an AppImage, and `--appimage-extract` has two traps that
+    # silently broke the build (the AppImage was never produced, so the release shipped
+    # only a tarball the upload glob ignores):
+    #   (1) `--appimage-extract` drops `squashfs-root/` in the *current working
+    #       directory*, not beside the AppImage — so on CI (CWD = repo root) the
+    #       `[ -x "$CACHE/squashfs-root/AppRun" ]` check below always missed. We
+    #       extract from *inside* $CACHE so squashfs-root lands where the check looks.
+    #   (2) on a headless CI box the AppImage's FUSE mount can be unavailable, so we
+    #       set APPIMAGE_EXTRACT_AND_RUN=1 (the runtime's no-FUSE "extract to a temp dir
+    #       + run" path) so the extraction succeeds without a FUSE mount.
+    ( cd "$CACHE" && APPIMAGE_EXTRACT_AND_RUN=1 "$CACHE/appimagetool.AppImage" \
+        --appimage-extract >/dev/null 2>&1 ) || true
     [ -x "$CACHE/squashfs-root/AppRun" ] && appimagetool_bin="$CACHE/squashfs-root/AppRun"
   fi
 fi
@@ -115,7 +125,17 @@ if [ -n "$appimagetool_bin" ]; then
   chmod +x "$OUTDIR/${APP}-${ARCH}.AppImage"
   echo "done: $OUTDIR/${APP}-${ARCH}.AppImage"
 else
-  echo "appimagetool unavailable; falling back to a portable tarball ..."
+  # This is a NON-native fallback: the user's requirement is ONE native executable per
+  # OS, and a tarball is a folder-zip. It exists only for a host where appimagetool
+  # genuinely cannot be obtained or run (no network, a locked-down CI, a broken FUSE).
+  # Make that unmistakable so it is never mistaken for the AppImage and is never silent:
+  # the message goes to stderr (CI logs) AND the tarball is added to the upload glob, so
+  # a fallback shows up on the release as an obvious stand-in instead of vanishing.
+  echo "WARNING: appimagetool could not be obtained or run on this host, so the native" >&2
+  echo "         AppImage was NOT built. Shipping a portable tarball as a fallback instead" >&2
+  echo "         (this is NOT the AppImage — see the CI logs above for why appimagetool" >&2
+  echo "          failed: a missing FUSE mount, no network, or a download that did not" >&2
+  echo "          extract)." >&2
   tar -C "$OUTDIR" -czf "${APP}-${ARCH}.tar.gz" "$APP"
   echo "done: $OUTDIR/${APP}-${ARCH}.tar.gz  (run: tar xzf ... && ./${APP}/${EXE})"
 fi

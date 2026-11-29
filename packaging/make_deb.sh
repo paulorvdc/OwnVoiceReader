@@ -46,39 +46,147 @@ ICON_SRC="$ROOT/ownvoicereader/viewer/imgs/ownvoicereader-icon-256.png"
 # fail to install on 24.04 ("no installation candidate"), while the t64 names do not
 # exist on 22.04. Resolving per-host keeps the .deb installable on the distro it was
 # built for. The curated fallback covers a host without dpkg (never a Debian/Ubuntu CI).
-DEPENDS="$(cd "$ROOT" && python - <<'PY'
-import subprocess
-candidates = [
-    "libc6", "libstdc++6", "libgcc-s1",
-    "libgl1", "libegl1", "libgbm1",
-    "libx11-6", "libxext6", "libxrender1", "libxrandr2",
-    "libxcomposite1", "libxdamage1", "libxfixes3", "libxcb1", "libxkbcommon0",
-    "libglib2.0-0", "libdbus-1-3", "libnss3", "libnspr4",
-    "libfontconfig1", "libfreetype6", "libasound2",
-]
+DEPENDS="$(cd "$ROOT" && ONEDIR="$ONEDIR" APP="$APP" python - <<'PY'
+import os, subprocess
+
+onedir = os.environ.get("ONEDIR", "dist/OwnVoiceReader")
+qtroot = os.path.join(onedir, "_internal", "PySide6", "Qt")
+od = os.path.abspath(onedir)
+app = os.environ.get("APP", "ownvoicereader")
+
+
+def run(*cmd):
+    try:
+        return subprocess.run(list(cmd), capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+
 
 def exists(name):
-    try:
-        return subprocess.run(["dpkg", "-s", name],
-                              stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0
-    except FileNotFoundError:
-        return False
+    r = run("dpkg", "-s", name)
+    return bool(r and r.returncode == 0)
 
-resolved = []
-for c in candidates:
-    if exists(c):
-        resolved.append(c)
-    elif exists(c + "t64"):           # Ubuntu 24.04 "t64" transition
-        resolved.append(c + "t64")
-# The launcher itself needs the base C/GL/X11 even when dpkg is absent:
-for base in ("libc6", "libgl1", "libx11-6"):
-    if base not in resolved:
-        resolved.append(base)
-seen, out = set(), []
-for p in resolved:                     # de-dup, keep order
-    if p not in seen:
-        seen.add(p)
+
+# --- 1) the system libs the bundled Qt/Chromium NEED but we do NOT ship. A hand list
+# --- always drifts (a missing libepoxy0 / libxcb-* / libgtk-3-0 -> "No Qt bindings
+# --- could be found"), so derive the complete set at build time: walk every bundled
+# --- Qt .so + the Chromium renderer and keep the *system* target of each (bundled =
+# --- under the onedir, "not found" = an optional SQL/PCSC driver the host lacks).
+libs = {}
+bins = []
+if os.path.isdir(qtroot):
+    for root, _, files in os.walk(qtroot):
+        for f in files:
+            if f.endswith((".so", ".so.6", ".so.1")):
+                bins.append(os.path.join(root, f))
+proc = os.path.join(qtroot, "libexec", "QtWebEngineProcess")
+if os.path.exists(proc):
+    bins.append(proc)
+for b in bins:
+    r = run("ldd", b)
+    if not r or r.returncode != 0:
+        continue
+    for line in r.stdout.splitlines():
+        if "=>" not in line:
+            continue
+        left = line.split("=>", 1)[0].strip()
+        right = line.split("=>", 1)[1]
+        if "not found" in right:        # an optional driver the host lacks (SQL/PCSC)
+            continue
+        tgt = right.split(" (", 1)[0].strip()
+        if not tgt.startswith("/"):
+            continue
+        if os.path.abspath(tgt).startswith(od):   # bundled — we ship it ourselves
+            continue
+        libs[os.path.basename(tgt)] = tgt
+
+# --- 2) map each system lib -> the apt package that owns it on THIS host. Resolving per
+# --- host makes the 24.04 "t64" transition resolve itself (libglib2.0-0 ->
+# --- libglib2.0-0t64, libasound2 -> libasound2t64, …) instead of a hardcoded name that
+# --- fails to install on one distro. amd64 only; drop the app's own package, any -dev
+# --- package (a build dep, not a runtime dep), and any application/meta package that
+# --- merely *bundles* a copy of the lib (firefox ships its own libFLAC/libsndfile, so a
+# --- bare soname lookup can shadow the real library with it — never depend on an app).
+# --- Fall back to the curated base when ldd/dpkg is unavailable (never on a Debian/Ubuntu
+# --- CI).
+# Application/meta packages that bundle copies of these libs: probe the unambiguous
+# resolved *path* first (a path has exactly one owner) and denylist them anyway, so a
+# `Depends` never drags in the whole browser or office suite.
+_APP_DENY = {
+    "firefox", "chromium", "chromium-browser", "chromium-chromedriver",
+    "libreoffice-core", "libreoffice-common", "libreoffice-writer",
+    "vlc", "gimp", "thunderbird", "evince",
+}
+
+
+_ARCHES = ("amd64", "i386", "arm64", "armhf", "armel", "mips", "ppc64el", "s390x")
+
+
+def _owners(r):
+    """The apt package names from `dpkg -S` output that own a lib, amd64 only.
+
+    Output is 'pkg:arch: /path' or 'pkg: /path'; the package name itself has no colon, so
+    field 0 is always the package and field 1 (when a known arch) is the arch. We skip
+    non-amd64 (i386/arm… — this is an amd64 build). The naive ``line.split(':',1)[0]``
+    would yield just the bare package (the ``:amd64`` sits in field 1) and miss the arch
+    entirely — so the arch must be read from field 1.
+    """
+    owners = []
+    for line in r.stdout.splitlines():
+        fields = line.split(":")
+        pkg = fields[0]
+        arch = fields[1] if (len(fields) >= 3 and fields[1] in _ARCHES) else None
+        if arch in ("i386", "armhf", "arm64"):
+            continue
+        owners.append(pkg)
+    return owners
+
+
+def pkg_for(soname, path):
+    owners = []
+    for probe in (path, soname):       # path first: unambiguous; the soname can list
+        r = run("dpkg", "-S", probe)    # several owners (the real lib + an app that
+        if r and r.returncode == 0:     # bundles a copy of it).
+            owners.extend(_owners(r))
+    if not owners:
+        return None
+    # Prefer a real library package over an app/meta package that merely bundles the lib.
+    for name in owners:
+        if name.startswith("lib") and name not in _APP_DENY:
+            return name
+    for name in owners:
+        if name not in _APP_DENY:
+            return name
+    return None
+
+pkgs = set()
+for soname, path in libs.items():
+    p = pkg_for(soname, path)
+    if p and not p.endswith("-dev") and p != app:
+        pkgs.add(p)
+
+# A curated base is always unioned in: it covers a host without ldd/dpkg, a partial
+# bundle, and the few libs no bundled binary reports directly. t64-aware per the
+# exists()/+t64 check, so a 24.04 build yields the t64 names a 24.04 install needs.
+base = [
+    "libc6", "libstdc++6", "libgcc-s1",
+    "libgl1", "libegl1", "libgbm1", "libepoxy0",
+    "libx11-6", "libxext6", "libxrender1", "libxrandr2", "libxcomposite1",
+    "libxdamage1", "libxfixes3", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0",
+    "libglib2.0-0", "libgtk-3-0", "libdbus-1-3",
+    "libnss3", "libnspr4", "libfontconfig1", "libfreetype6", "libasound2",
+]
+for b in base:
+    if exists(b):
+        pkgs.add(b)
+    elif exists(b + "t64"):            # the 24.04 "t64" transition
+        pkgs.add(b + "t64")
+    else:
+        pkgs.add(b)
+
+out = []
+for p in sorted(pkgs):                 # de-dup, stable order
+    if p not in out:
         out.append(p)
 print(", ".join(out))
 PY

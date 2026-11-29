@@ -160,12 +160,23 @@ jobs:
       # --- the single native package per OS -----------------------------------
       # Linux ships BOTH: the AppImage (run it anywhere, no install) and a .deb
       # (the native one-click installer for Ubuntu/Debian: double-click -> install).
-      - name: Package — AppImage + .deb (Linux)
+      # They are SEPARATE steps on purpose: the AppImage is the harder of the two (it
+      # self-fetches appimagetool + a FUSE mount), so a failure there must not drop the
+      # .deb from the release. Each step is loud on its own failure; the .deb is always
+      # built regardless of the AppImage's outcome.
+      - name: Package — AppImage (Linux)
         if: ${{ runner.os == 'Linux' }}
         shell: bash
-        run: |
-          bash packaging/make_appimage.sh
-          bash packaging/make_deb.sh
+        # The script self-fetches appimagetool and, on a host where it genuinely cannot
+        # be obtained or run, ships a loud tarball fallback (a non-native stand-in)
+        # instead of silently producing nothing — so the AppImage step never leaves the
+        # release without ANY Linux artifact.
+        run: bash packaging/make_appimage.sh
+
+      - name: Package — .deb (Linux)
+        if: ${{ runner.os == 'Linux' }}
+        shell: bash
+        run: bash packaging/make_deb.sh
 
       - name: Package — .dmg of the .app (macOS)
         if: ${{ runner.os == 'macOS' }}
@@ -190,9 +201,13 @@ jobs:
           if-no-files-found: ignore
           # Each OS produces exactly one native package; the others are skipped. The
           # .deb name carries the version (read from pyproject.toml by make_deb.sh), so a
-          # glob keeps the path in sync no matter what that version is.
+          # glob keeps the path in sync no matter what that version is. The AppImage
+          # tarball is the loud fallback for a host where appimagetool cannot be obtained
+          # or run — it is listed so a fallback shows up on the release as an obvious
+          # stand-in rather than vanishing (it is NOT a native package, by design).
           path: |
             dist/OwnVoiceReader-x86_64.AppImage
+            dist/OwnVoiceReader-x86_64.tar.gz
             dist/ownvoicereader_*.deb
             dist/OwnVoiceReader-arm64.dmg
             dist/OwnVoiceReader-Setup-x86_64.exe
