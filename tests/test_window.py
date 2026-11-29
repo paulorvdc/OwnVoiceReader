@@ -231,3 +231,20 @@ def test_fall_back_keeps_inprocess_when_no_terminal(monkeypatch):
     assert opened == [f"http://127.0.0.1:{port}/"]   # the browser was opened
     assert blocked == [True]                           # the in-process server was kept
     window.stop_server(server, thread)
+
+
+def test_fall_back_message_names_the_log_file(monkeypatch, capsys, tmp_path):
+    """On a console-less launch (the stdout/stderr is a log file, not a console) the
+    fallback names that log file so the user knows where to look."""
+    log = tmp_path / "OwnVoiceReader.log"
+    monkeypatch.setenv("OWNVOICEREADER_LOG", str(log))
+    app = create_app(ServerState(config=Config()))
+    port = _free_port("127.0.0.1")
+    server, thread = window.serve_in_thread(app, "127.0.0.1", port)
+    monkeypatch.setattr(window, "_hand_server_to_terminal", lambda url, open_browser: False)
+    monkeypatch.setattr(window, "_open_when_ready", lambda url: None)
+    monkeypatch.setattr(window, "_block_foreground", lambda s, t: None)
+    window._fall_back_to_browser(server, thread, f"http://127.0.0.1:{port}/",
+                                 open_browser=False, reason=RuntimeError("no window"))
+    assert str(log) in capsys.readouterr().err        # the log path was surfaced
+    window.stop_server(server, thread)

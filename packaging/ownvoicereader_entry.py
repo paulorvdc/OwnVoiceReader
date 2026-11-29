@@ -20,11 +20,16 @@ two modes, selected by a sentinel in ``argv``:
 
 import sys
 
-from ownvoicereader.cli import main
+from ownvoicereader.cli import main, ensure_stdio
 from ownvoicereader.voice.tts_engine import PIPER_SENTINEL
 
 
 def run() -> int:
+    # A console-less launch (windowed .exe / a .app from the dock / an AppImage
+    # .desktop with Terminal=false) runs with sys.stdout/stderr == None, which
+    # crashes uvicorn's logging config before the window opens. Give them a stream
+    # first — a no-op when a real console exists.
+    ensure_stdio()
     argv = list(sys.argv[1:])
 
     # Piper mode: this binary, re-invoked for TTS. Strip the sentinel so Piper's own

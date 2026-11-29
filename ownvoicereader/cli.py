@@ -64,6 +64,71 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+_stdio_log_path: "str | None" = None  # set by ensure_stdio when a file is used
+
+
+def _windowed_log_path() -> "str | None":
+    """Best-effort per-user log file for a console-less launch.
+
+    A windowed .exe (Windows), a .app opened from the dock/Spotlight (macOS), or an
+    AppImage whose .desktop has ``Terminal=false`` (Linux) has no console, so its
+    output must go somewhere a user can find later. Returns a writable per-user path,
+    or None when nothing writable can be found (the caller then uses the OS null
+    device). Never raises.
+    """
+    try:
+        import os
+
+        if sys.platform == "win32":
+            base = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+        elif sys.platform == "darwin":
+            base = os.path.expanduser("~/Library/Logs")
+        else:
+            base = os.environ.get("XDG_STATE_HOME") or os.path.join(
+                os.path.expanduser("~"), ".local", "state")
+        d = os.path.join(base, "OwnVoiceReader", "logs")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "OwnVoiceReader.log")
+        with open(path, "a", encoding="utf-8"):  # prove the location is writable
+            pass
+        return path
+    except Exception:
+        return None
+
+
+def ensure_stdio() -> "str | None":
+    """Guarantee ``sys.stdout`` / ``sys.stderr`` are real, writable streams.
+
+    A console-less launch — a frozen windowed build (PyInstaller ``--noconsole`` on
+    Windows), a .app from the dock on macOS, or an AppImage .desktop with
+    ``Terminal=false`` on Linux — runs with ``sys.stdout`` / ``sys.stderr`` == None.
+    uvicorn's default logging config calls ``sys.stdout.isatty()`` the instant its
+    ``Config`` is built, which raises ``AttributeError: 'NoneType' object has no
+    attribute 'isatty'`` and kills the app *before the window or browser can open* —
+    the Windows post-install crash. We point both at a per-user log file (so a window
+    failure leaves a trail to read) or, failing that, the OS null device, and record
+    the path in ``$OWNVOICEREADER_LOG`` for the rest of the process (incl. a re-run).
+    A no-op when a real console stream exists (the normal terminal / dev launch).
+    """
+    global _stdio_log_path
+    if sys.stdout is not None and sys.stderr is not None:
+        return _stdio_log_path
+    import os
+
+    path = _windowed_log_path()
+    if path is not None:
+        stream = open(path, "a", encoding="utf-8", errors="replace", buffering=1)
+        os.environ["OWNVOICEREADER_LOG"] = path
+    else:
+        stream = open(os.devnull, "w", encoding="utf-8", errors="replace")
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+    _stdio_log_path = path
+    return path
+
+
 def _configure_logging(verbose: int) -> None:
     level = logging.WARNING
     if verbose == 1:
@@ -79,6 +144,9 @@ def _configure_logging(verbose: int) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Console entry point. Returns a process exit code."""
+    # A console-less (windowed) launch has no stdout/stderr; uvicorn's logging config
+    # chokes on None, so give them a real stream first (a no-op in a real terminal).
+    ensure_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     _configure_logging(args.verbose)

@@ -263,11 +263,16 @@ def _fall_back_to_browser(server, thread, url: str, open_browser: bool, *,
     in) we keep the in-process server and open the browser — the only option there.
     """
     log.warning("native window unavailable (%s); falling back to the browser", reason)
+    # On a console-less launch (windowed .exe / .app / AppImage) our own stderr is a
+    # log file, not a console — say so, and point the user at it.
+    log_path = os.environ.get("OWNVOICEREADER_LOG")
+    log_line = f"\nA log was written to: {log_path}\n" if log_path else ""
     print(
         "\n[OwnVoiceReader] Could not open a native window "
         f"({reason}).\n"
         "Opening the reader in your browser and handing the server to a terminal, "
-        "so you can watch it and stop it with Ctrl-C.\n",
+        "so you can watch it and stop it with Ctrl-C."
+        f"{log_line}",
         file=sys.stderr,
     )
 
