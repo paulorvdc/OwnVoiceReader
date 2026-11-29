@@ -12,13 +12,21 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.2.1` — the initial build plan (M0–M6) is complete** (shipped in
-> **`v0.2.0`**); **`v0.2.1`** is a **macOS install-experience** follow-up. Both
-> finishing milestones — **M5** (the low-vision-first UI revamp) and **M6** (the native
-> installers) — are in this release, so the native binaries ship here. Every feature
-> from `v0.1.0` still works; M5 + M6 are new on top of it. **On macOS the `.app` is now
-> ad-hoc code-signed, so a first launch offers the no-terminal *System Settings →
-> "Open Anyway"* path (with `xattr -cr` as the fallback — see §2.4).**
+> **This is `v0.2.2` — the initial build plan (M0–M6) is complete** (shipped in
+> **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
+> **desktop install in general** — how the native window fails safely when it can't
+> open, on every OS. Both finishing milestones — **M5** (the low-vision-first UI revamp)
+> and **M6** (the native installers) — are in this release, so the native binaries ship
+> here. Every feature from `v0.1.0` still works; M5 + M6 are new on top of it. **On
+> macOS the `.app` is ad-hoc code-signed, so a first launch offers the no-terminal
+> *System Settings → "Open Anyway"* path (with `xattr -cr` as the fallback — see §2.4).**
+>
+> **`v0.2.2` — desktop-install reliability:** when a native window can't open, the app
+> now opens the UI in the browser **and hands the server to a *visible* terminal** (you
+> can watch it and stop it with Ctrl-C) instead of the old silent `thread.join()` hang;
+> the **Windows post-install console-less crash** is fixed (a log file stands in for the
+> missing `stdout`/`stderr`); the **Linux AppImage** ships again; and the **Linux
+> `.deb`** declares its Qt/Chromium runtime deps so the window opens on a stock machine.
 >
 > **Two ways to install — pick one:**
 >

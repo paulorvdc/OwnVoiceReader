@@ -21,19 +21,31 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.2.1` — the initial build plan (M0–M6) is complete**
-(shipped in **`v0.2.0`**); **`v0.2.1`** is a **macOS install-experience** follow-up.
-Every milestone in [`BUILD_PLAN.md`](BUILD_PLAN.md) is done and listenable. **`v0.2.0`**
-shipped the two features that finish the plan — **M5**, the high-contrast, low-vision-first
-**UI revamp**, and **M6**, the cross-platform **native desktop binaries** — a single,
-self-contained, **offline** installer per OS that opens the viewer in its **own native
-window** while keeping the web app. **`v0.2.1`** hardens that macOS install: the `.dmg`'s
-`.app` is now **ad-hoc code-signed** in CI, so a first launch offers the no-terminal
-**System Settings → "Open Anyway"** path instead of the terminal-only *"is damaged"*
-case (the docs lead to that button, with `xattr -cr` as the fallback). **Every feature
-from `v0.1.0` still works** (voice-first reading, OCR, optional vision, live config);
-M5 + M6 are *new* capabilities layered on top, which is why the plan-completing release
-was the **minor** bump (`0.2.0`) and this fix is the **patch** on top of it (`0.2.1`).
+**OwnVoiceReader is at `v0.2.2` — the initial build plan (M0–M6) is complete**
+(shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
+**`v0.2.2`** hardens the **desktop install in general** — how the native window
+behaves when it can't open, on every OS. Every milestone in
+[`BUILD_PLAN.md`](BUILD_PLAN.md) is done and listenable. **`v0.2.0`** shipped the
+two features that finish the plan — **M5**, the high-contrast, low-vision-first
+**UI revamp**, and **M6**, the cross-platform **native desktop binaries** — a
+single, self-contained, **offline** installer per OS that opens the viewer in its
+**own native window** while keeping the web app. **`v0.2.1`** hardened the macOS
+install: the `.dmg`'s `.app` is now **ad-hoc code-signed** in CI, so a first launch
+offers the no-terminal **System Settings → "Open Anyway"** path instead of the
+terminal-only *"is damaged"* case. **`v0.2.2`** makes that window fail *safely* on
+every platform: when a native window can't open, the app now opens the UI in the
+browser **and hands the running server to a *visible* terminal** (so you can watch
+it and stop it with Ctrl-C) instead of the old silent, unstoppable `thread.join()`
+hang; it fixes the **Windows post-install crash** (a console-less launch has no
+`stdout`/`stderr`, which crashed uvicorn's logging before the window could open — a
+log file now stands in); it **restores the Linux AppImage**, which had been
+silently dropping out of releases; and it makes the **Linux `.deb` declare its
+Qt/Chromium runtime deps** (`libEGL`, `libnss3`, …, resolved per build-distro so it
+installs on both Ubuntu 22.04 and 24.04), so the window opens on a stock machine
+instead of *"No Qt bindings could be found"*. **Every feature from `v0.1.0` still
+works** (voice-first reading, OCR, optional vision, live config); M5 + M6 are *new*
+capabilities layered on top, which is why the plan-completing release was the
+**minor** bump (`0.2.0`) and these are **patch** bumps on top of it.
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port

@@ -513,8 +513,11 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
     **fallback** (mandatory for the *"is damaged… move to the Trash"* variant, which
     shows **no** "Open Anyway" button; it works for both, so it's the reliable floor on
     any macOS). Since **`v0.2.1`** the CI build also **ad-hoc signs** the `.app`
-    (`codesign --force --deep --sign -`, `build.yml`, macOS runner, *before* the `.dmg`
-    step, so the signature survives `make_dmg.sh`'s `cp -a`), downgrading the "damaged"
+    (`packaging/sign_macos.py`, the macOS runner, *before* the `.dmg` step, so the
+    signature survives `make_dmg.sh`'s `cp -a`). It signs **inside-out** — nested
+    `.app`/`.framework`/`.dylib`/`.so` deepest-first, then the main exe, then the outer
+    `.app` last — because `codesign --deep` is deprecated and ELOOPs on PySide6's nested
+    QML demo bundles; downgrading the "damaged"
     case to the GUI-handled one — so most users never need the terminal. A prompt-free
     first launch would need Developer ID + Apple notarization (a paid program) — out of
     scope for a community release. Documented in the README *Get the native app (M6)* +
