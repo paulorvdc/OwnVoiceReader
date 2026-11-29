@@ -38,7 +38,10 @@ def run() -> int:
         return piper_main()
 
     # GUI mode (default): the packaged binary's whole point is the native window.
-    if "--window" not in argv:
+    # --no-window forces the browser instead (the window's last-resort fallback
+    # re-runs the app this way, handing the server to a terminal rather than looping
+    # back onto the window that just failed).
+    if "--window" not in argv and "--no-window" not in argv:
         argv = ["--window", *argv]
     return main(argv)
 

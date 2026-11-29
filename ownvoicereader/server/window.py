@@ -29,6 +29,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shlex
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -250,21 +253,129 @@ def launch_window(app, host: str, port: int, *, url: Optional[str] = None,
 
 def _fall_back_to_browser(server, thread, url: str, open_browser: bool, *,
                           reason: Exception) -> None:
-    """Loud last-resort fallback: open the browser and keep the server alive.
+    """Loud last resort: the native window could not open.
 
-    The threaded uvicorn is already serving, so just open the browser (if allowed)
-    and keep the main thread alive until the user stops the server (Ctrl-C) — one
-    server, no second bind on the port.
+    We do NOT leave the server running invisibly — the old ``thread.join()`` meant a
+    menu launch the user can neither see nor stop (the "kept the server open" hang).
+    Instead we (1) open the UI in the browser and (2) hand the running server to a
+    *visible* terminal, so the user can watch it and stop it with Ctrl-C. When no
+    terminal emulator exists (a truly headless box, where there is nothing to show it
+    in) we keep the in-process server and open the browser — the only option there.
     """
     log.warning("native window unavailable (%s); falling back to the browser", reason)
     print(
         "\n[OwnVoiceReader] Could not open a native window "
-        f"({reason}); opening in your browser instead.\n",
+        f"({reason}).\n"
+        "Opening the reader in your browser and handing the server to a terminal, "
+        "so you can watch it and stop it with Ctrl-C.\n",
         file=sys.stderr,
     )
+
+    # Preferred: a visible terminal that runs the server. We re-run THIS app in
+    # browser mode (no window, same host/port) inside a terminal emulator; the
+    # terminal then owns the server. We stop the in-process server first so the
+    # re-run can bind the same port, then let this process exit — the terminal keeps
+    # serving and the user Ctrl-C's it when done.
+    if _hand_server_to_terminal(url, open_browser):
+        stop_server(server, thread)
+        return
+
+    # No terminal emulator (headless): the in-process server is the only place to run
+    # it. Open the browser and keep it alive until the user stops it (Ctrl-C).
     if open_browser:
         _open_when_ready(url)
     _block_foreground(server, thread)
+
+
+def _browser_mode_command(url: str, open_browser: bool) -> list:
+    """The argv to re-run *this* app in browser mode (no native window) on the same
+    host/port, for a terminal. ``sys.argv[0]`` is the frozen exe (or the interpreter /
+    entry in dev); the window/transport flags are stripped and re-added explicitly so
+    the re-run is deterministic — a free port chosen at runtime is pinned via --port,
+    and --no-window stops the re-run from looping back onto the window that just failed.
+    """
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    host = u.hostname or "127.0.0.1"
+    port = u.port or 6767
+
+    # Drop the flags we re-add (and the value after --host / --port), keep the rest
+    # (the PDF path, --playback, --llm, …).
+    skip_flags = {"--window", "--no-window", "--no-browser"}
+    valued_flags = {"--host", "--port"}
+    out: list = []
+    skip_next_value = False
+    for a in sys.argv[1:]:
+        if skip_next_value:
+            skip_next_value = False
+            continue
+        if a in skip_flags:
+            continue
+        if a in valued_flags:
+            skip_next_value = True
+            continue
+        out.append(a)
+
+    cmd = [sys.argv[0], *out, "--no-window", "--host", host, "--port", str(port)]
+    if not open_browser:
+        cmd.append("--no-browser")
+    return cmd
+
+
+def _terminal_emulator_argv(server_cmd: list, platform: str) -> Optional[list]:
+    """The argv to spawn a terminal emulator that runs ``server_cmd``, per platform.
+    Returns None when no terminal emulator is on PATH (a truly headless box — there is
+    nothing to show the server in, so the caller keeps the in-process server).
+    """
+    joined = " ".join(shlex.quote(str(a)) for a in server_cmd)
+    if platform == "darwin":
+        if shutil.which("osascript"):
+            return ["osascript", "-e",
+                    f'tell application "Terminal" to do script {shlex.quote(joined)}']
+        return None
+    if platform == "win32":
+        # `cmd /c start "" <cmd>` opens a new console window running the server.
+        return ["cmd", "/c", "start", ""] + server_cmd
+    # Linux: the first terminal emulator on PATH wins; each has its own flag to run a
+    # command (some take `--`, some `-e`).
+    for name, flag in (
+        ("gnome-terminal", ["--"]),
+        ("tilix", ["--"]),
+        ("mate-terminal", ["--"]),
+        ("xterm", ["-e"]),
+        ("konsole", ["-e"]),
+        ("xfce4-terminal", ["-e"]),
+        ("kitty", ["-e"]),
+        ("alacritty", ["-e"]),
+        ("termite", ["-e"]),
+        ("lxterminal", ["-e"]),
+    ):
+        if shutil.which(name):
+            return [name, *flag, *server_cmd]
+    return None
+
+
+def _hand_server_to_terminal(url: str, open_browser: bool) -> bool:
+    """Hand the running server to a *visible* terminal by re-running this app in
+    browser mode inside a platform terminal emulator (same host/port). Returns True
+    when a terminal was spawned (the caller stops the in-process server, freeing the
+    port, and exits — the terminal keeps serving). Returns False when no terminal
+    emulator is available (headless), so the caller keeps the in-process server.
+    """
+    server_cmd = _browser_mode_command(url, open_browser)
+    argv = _terminal_emulator_argv(server_cmd, sys.platform)
+    if not argv:
+        log.info("no terminal emulator on PATH; keeping the in-process server")
+        return False
+    try:
+        # start_new_session detaches it so the terminal survives this process exiting.
+        kwargs = {"start_new_session": True} if sys.platform != "win32" else {}
+        subprocess.Popen(argv, **kwargs)
+        log.info("handed the server to a terminal (%s)", argv[0])
+        return True
+    except Exception as exc:  # pragma: no cover - a spawn failure is logged, not fatal
+        log.warning("could not spawn a terminal for the server: %s", exc)
+        return False
 
 
 def _block_foreground(server, thread) -> None:

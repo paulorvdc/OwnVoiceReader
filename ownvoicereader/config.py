@@ -195,6 +195,8 @@ class Config:
             self.open_browser = False
         if a.get("window"):
             self.open_window = True
+        if a.get("no_window"):
+            self.open_window = False
         if a.get("local_only"):
             self.local_only = True
         if a.get("no_cloud"):

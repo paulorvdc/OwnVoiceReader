@@ -39,6 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--window", action="store_true",
                    help="open the viewer in its own native window (the desktop host; "
                         "the browser is a last resort if no window can open)")
+    p.add_argument("--no-window", action="store_true",
+                   help="force the browser even in the packaged binary (never try the "
+                        "native window) — the window's last-resort fallback re-runs the "
+                        "app this way, handing the server to a terminal instead of "
+                        "looping back onto the window")
     p.add_argument("--local-only", action="store_true",
                    help="forbid any cloud egress (this is the default)")
     p.add_argument("--no-cloud", action="store_true", help="alias of --local-only")

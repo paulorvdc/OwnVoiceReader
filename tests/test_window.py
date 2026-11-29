@@ -151,3 +151,83 @@ def test_screen_size_falls_back_to_ideal(monkeypatch):
     # No screens (headless / before init): degrade to the ideal, never raise.
     monkeypatch.setattr(webview, "screens", [])
     assert window._screen_size() == (window.IDEAL_WIDTH, window.IDEAL_HEIGHT)
+
+
+# --------------------------------------------------------------------------- #
+# the last resort, reworked: on a window failure the server is handed to a *visible*
+# terminal (browser + a stoppable terminal) instead of an invisible thread.join() hang
+# --------------------------------------------------------------------------- #
+def test_browser_mode_command_strips_window_and_pins_port(monkeypatch):
+    # The running app is in GUI mode (the entry forced --window); the fallback re-runs
+    # it in browser mode on the same host/port, without looping back onto the window.
+    monkeypatch.setattr(window.sys, "argv",
+                        ["OwnVoiceReader", "--window", "paper.pdf", "--port", "6767"])
+    cmd = window._browser_mode_command("http://127.0.0.1:6767/", open_browser=True)
+    assert cmd[0] == "OwnVoiceReader"
+    assert "--no-window" in cmd and "--window" not in cmd   # never re-force the window
+    assert "paper.pdf" in cmd                                # the document is carried
+    assert cmd[cmd.index("--host") + 1] == "127.0.0.1"
+    assert cmd[cmd.index("--port") + 1] == "6767"            # the port is pinned
+    assert "--no-browser" not in cmd                          # the terminal's server opens it
+
+
+def test_browser_mode_command_adds_no_browser_when_disabled(monkeypatch):
+    monkeypatch.setattr(window.sys, "argv", ["OwnVoiceReader", "paper.pdf"])
+    cmd = window._browser_mode_command("http://127.0.0.1:8080/", open_browser=False)
+    assert "--no-browser" in cmd
+    assert cmd[cmd.index("--port") + 1] == "8080"
+
+
+def test_terminal_emulator_argv_linux_picks_first(monkeypatch):
+    # Only xterm is "installed": the fallback picks it with its -e flag.
+    monkeypatch.setattr(window.shutil, "which",
+                        lambda name: "/usr/bin/xterm" if name == "xterm" else None)
+    assert window._terminal_emulator_argv(["prog", "arg"], platform="linux") == \
+        ["xterm", "-e", "prog", "arg"]
+
+
+def test_terminal_emulator_argv_none_when_no_terminal(monkeypatch):
+    # No terminal emulator on PATH (a truly headless box): the caller keeps in-process.
+    monkeypatch.setattr(window.shutil, "which", lambda name: None)
+    assert window._terminal_emulator_argv(["prog"], platform="linux") is None
+    assert window._terminal_emulator_argv(["prog"], platform="darwin") is None
+
+
+def test_terminal_emulator_argv_mac_uses_osascript(monkeypatch):
+    monkeypatch.setattr(window.shutil, "which",
+                        lambda name: "/usr/bin/osascript" if name == "osascript" else None)
+    argv = window._terminal_emulator_argv(["prog"], platform="darwin")
+    assert argv[0] == "osascript" and "Terminal" in argv[-1]
+
+
+def test_fall_back_hands_server_to_terminal(monkeypatch):
+    """With a terminal available, the fallback stops the in-process server (the terminal
+    now owns it) and does NOT hang — the user can see and Ctrl-C the terminal."""
+    app = create_app(ServerState(config=Config()))
+    port = _free_port("127.0.0.1")
+    server, thread = window.serve_in_thread(app, "127.0.0.1", port)
+    handed = []
+    monkeypatch.setattr(window, "_hand_server_to_terminal",
+                        lambda url, open_browser: (handed.append(True), True)[1])
+    window._fall_back_to_browser(server, thread, f"http://127.0.0.1:{port}/",
+                                 open_browser=True, reason=RuntimeError("no window"))
+    assert handed == [True]
+    assert not thread.is_alive()        # the in-process server was stopped for the terminal
+    window.stop_server(server, thread)  # ensure clean teardown
+
+
+def test_fall_back_keeps_inprocess_when_no_terminal(monkeypatch):
+    """No terminal (headless): the in-process server is kept and the browser is opened —
+    the only option when there is nothing to show the server in."""
+    app = create_app(ServerState(config=Config()))
+    port = _free_port("127.0.0.1")
+    server, thread = window.serve_in_thread(app, "127.0.0.1", port)
+    monkeypatch.setattr(window, "_hand_server_to_terminal", lambda url, open_browser: False)
+    opened, blocked = [], []
+    monkeypatch.setattr(window, "_open_when_ready", lambda url: opened.append(url))
+    monkeypatch.setattr(window, "_block_foreground", lambda s, t: blocked.append(True))
+    window._fall_back_to_browser(server, thread, f"http://127.0.0.1:{port}/",
+                                 open_browser=True, reason=RuntimeError("no window"))
+    assert opened == [f"http://127.0.0.1:{port}/"]   # the browser was opened
+    assert blocked == [True]                           # the in-process server was kept
+    window.stop_server(server, thread)
