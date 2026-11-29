@@ -38,163 +38,59 @@ ICON_SRC="$ROOT/ownvoicereader/viewer/imgs/ownvoicereader-icon-256.png"
 
 # The Qt/Chromium *runtime* the app bundles its own Qt binaries for but does NOT ship:
 # the system .so's a base install may lack. Without these the window fails with
-# "No Qt bindings could be found" / a blank view on a stock machine. We resolve each to
-# the package name that ACTUALLY EXISTS on the build host: the .deb is built on one
-# distro (CI's ubuntu-latest, 24.04 today) and is meant to install on that family, but
-# Ubuntu 24.04 renamed a few via the "t64" transition (libglib2.0-0 ->
-# libglib2.0-0t64, libasound2 -> libasound2t64), so a hardcoded canonical list would
-# fail to install on 24.04 ("no installation candidate"), while the t64 names do not
-# exist on 22.04. Resolving per-host keeps the .deb installable on the distro it was
-# built for. The curated fallback covers a host without dpkg (never a Debian/Ubuntu CI).
-DEPENDS="$(cd "$ROOT" && ONEDIR="$ONEDIR" APP="$APP" python - <<'PY'
-import os, subprocess
-
-onedir = os.environ.get("ONEDIR", "dist/OwnVoiceReader")
-qtroot = os.path.join(onedir, "_internal", "PySide6", "Qt")
-od = os.path.abspath(onedir)
-app = os.environ.get("APP", "ownvoicereader")
-
-
-def run(*cmd):
-    try:
-        return subprocess.run(list(cmd), capture_output=True, text=True)
-    except FileNotFoundError:
-        return None
-
-
-def exists(name):
-    r = run("dpkg", "-s", name)
-    return bool(r and r.returncode == 0)
-
-
-# --- 1) the system libs the bundled Qt/Chromium NEED but we do NOT ship. A hand list
-# --- always drifts (a missing libepoxy0 / libxcb-* / libgtk-3-0 -> "No Qt bindings
-# --- could be found"), so derive the complete set at build time: walk every bundled
-# --- Qt .so + the Chromium renderer and keep the *system* target of each (bundled =
-# --- under the onedir, "not found" = an optional SQL/PCSC driver the host lacks).
-libs = {}
-bins = []
-if os.path.isdir(qtroot):
-    for root, _, files in os.walk(qtroot):
-        for f in files:
-            if f.endswith((".so", ".so.6", ".so.1")):
-                bins.append(os.path.join(root, f))
-proc = os.path.join(qtroot, "libexec", "QtWebEngineProcess")
-if os.path.exists(proc):
-    bins.append(proc)
-for b in bins:
-    r = run("ldd", b)
-    if not r or r.returncode != 0:
-        continue
-    for line in r.stdout.splitlines():
-        if "=>" not in line:
-            continue
-        left = line.split("=>", 1)[0].strip()
-        right = line.split("=>", 1)[1]
-        if "not found" in right:        # an optional driver the host lacks (SQL/PCSC)
-            continue
-        tgt = right.split(" (", 1)[0].strip()
-        if not tgt.startswith("/"):
-            continue
-        if os.path.abspath(tgt).startswith(od):   # bundled — we ship it ourselves
-            continue
-        libs[os.path.basename(tgt)] = tgt
-
-# --- 2) map each system lib -> the apt package that owns it on THIS host. Resolving per
-# --- host makes the 24.04 "t64" transition resolve itself (libglib2.0-0 ->
-# --- libglib2.0-0t64, libasound2 -> libasound2t64, …) instead of a hardcoded name that
-# --- fails to install on one distro. amd64 only; drop the app's own package, any -dev
-# --- package (a build dep, not a runtime dep), and any application/meta package that
-# --- merely *bundles* a copy of the lib (firefox ships its own libFLAC/libsndfile, so a
-# --- bare soname lookup can shadow the real library with it — never depend on an app).
-# --- Fall back to the curated base when ldd/dpkg is unavailable (never on a Debian/Ubuntu
-# --- CI).
-# Application/meta packages that bundle copies of these libs: probe the unambiguous
-# resolved *path* first (a path has exactly one owner) and denylist them anyway, so a
-# `Depends` never drags in the whole browser or office suite.
-_APP_DENY = {
-    "firefox", "chromium", "chromium-browser", "chromium-chromedriver",
-    "libreoffice-core", "libreoffice-common", "libreoffice-writer",
-    "vlc", "gimp", "thunderbird", "evince",
-}
-
-
-_ARCHES = ("amd64", "i386", "arm64", "armhf", "armel", "mips", "ppc64el", "s390x")
-
-
-def _owners(r):
-    """The apt package names from `dpkg -S` output that own a lib, amd64 only.
-
-    Output is 'pkg:arch: /path' or 'pkg: /path'; the package name itself has no colon, so
-    field 0 is always the package and field 1 (when a known arch) is the arch. We skip
-    non-amd64 (i386/arm… — this is an amd64 build). The naive ``line.split(':',1)[0]``
-    would yield just the bare package (the ``:amd64`` sits in field 1) and miss the arch
-    entirely — so the arch must be read from field 1.
-    """
-    owners = []
-    for line in r.stdout.splitlines():
-        fields = line.split(":")
-        pkg = fields[0]
-        arch = fields[1] if (len(fields) >= 3 and fields[1] in _ARCHES) else None
-        if arch in ("i386", "armhf", "arm64"):
-            continue
-        owners.append(pkg)
-    return owners
-
-
-def pkg_for(soname, path):
-    owners = []
-    for probe in (path, soname):       # path first: unambiguous; the soname can list
-        r = run("dpkg", "-S", probe)    # several owners (the real lib + an app that
-        if r and r.returncode == 0:     # bundles a copy of it).
-            owners.extend(_owners(r))
-    if not owners:
-        return None
-    # Prefer a real library package over an app/meta package that merely bundles the lib.
-    for name in owners:
-        if name.startswith("lib") and name not in _APP_DENY:
-            return name
-    for name in owners:
-        if name not in _APP_DENY:
-            return name
-    return None
-
-pkgs = set()
-for soname, path in libs.items():
-    p = pkg_for(soname, path)
-    if p and not p.endswith("-dev") and p != app:
-        pkgs.add(p)
-
-# A curated base is always unioned in: it covers a host without ldd/dpkg, a partial
-# bundle, and the few libs no bundled binary reports directly. t64-aware per the
-# exists()/+t64 check, so a 24.04 build yields the t64 names a 24.04 install needs.
-base = [
-    "libc6", "libstdc++6", "libgcc-s1",
-    "libgl1", "libegl1", "libgbm1", "libepoxy0",
-    "libx11-6", "libxext6", "libxrender1", "libxrandr2", "libxcomposite1",
-    "libxdamage1", "libxfixes3", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0",
-    "libglib2.0-0", "libgtk-3-0", "libdbus-1-3",
-    "libnss3", "libnspr4", "libfontconfig1", "libfreetype6", "libasound2",
-]
-for b in base:
-    if exists(b):
-        pkgs.add(b)
-    elif exists(b + "t64"):            # the 24.04 "t64" transition
-        pkgs.add(b + "t64")
-    else:
-        pkgs.add(b)
-
-out = []
-for p in sorted(pkgs):                 # de-dup, stable order
-    if p not in out:
-        out.append(p)
-print(", ".join(out))
-PY
-)"
-if [ -z "$DEPENDS" ]; then
-  echo "warning: could not resolve Qt/Chromium runtime deps; using the canonical fallback" >&2
-  DEPENDS="libc6, libgl1, libx11-6"
+# "No Qt bindings could be found" / a blank view on a stock machine.
+#
+# This list is FROZEN, not derived per-build. The previous `ldd` + `dpkg -S` derivation ran
+# on the CI build host and resolved a bundled lib to a package that exists ONLY on that host
+# -- e.g. `libglycin-2-0`, a 26.04-only app-support lib for the GNOME `loupe` viewer, which
+# then broke the .deb on a 24.04 target ("depends on libglycin-2-0 but it is not installable").
+# A frozen list cannot drift with the build host. It lives in packaging/ubuntu-24.04.depends
+# (extracted from a .deb that installs AND opens the window on a Pop!_OS 24.04 box, the 24.04
+# "t64" transitional names for glibc 2.39).
+#
+# It is GATED: every name must resolve on the build host (`apt-cache show` / `dpkg -s`), or the
+# build FAILS. The build host is pinned to ubuntu-24.04 (.github/workflows/build.yml), so these
+# t64 names are valid there; build on any other Ubuntu and a name that no longer exists there
+# fails the build loudly instead of shipping a phantom that breaks install on a user's machine.
+CURATED_DEPS="$ROOT/packaging/ubuntu-24.04.depends"
+if [ ! -f "$CURATED_DEPS" ]; then
+  echo "error: curated Depends file not found: $CURATED_DEPS" >&2
+  exit 1
 fi
+
+# Read the curated list into an array: strip comments + blank lines, trim, sort -u.
+mapfile -t _deps < <(grep -v '^[[:space:]]*#' "$CURATED_DEPS" \
+  | grep -v '^[[:space:]]*$' \
+  | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sort -u)
+if [ "${#_deps[@]}" -eq 0 ]; then
+  echo "error: curated Depends file has no packages: $CURATED_DEPS" >&2
+  exit 1
+fi
+
+# Gate: every curated package must be resolvable on the build host, or the build fails. A
+# phantom (a package that exists on one Ubuntu but not this one) is caught here -- not three
+# months later on a user's machine. Installed packages resolve via `dpkg -s`; not-yet-installed
+# ones via `apt-cache show` (the CI runner and a user's box both ship apt).
+_missing=()
+for _p in "${_deps[@]}"; do
+  if ! dpkg -s "$_p" >/dev/null 2>&1 && ! apt-cache show "$_p" >/dev/null 2>&1; then
+    _missing+=("$_p")
+  fi
+done
+if [ "${#_missing[@]}" -gt 0 ]; then
+  echo "error: ${#_missing[@]} curated package(s) are not resolvable on this build host:" >&2
+  for _p in "${_missing[@]}"; do echo "  - $_p" >&2; done
+  echo "" >&2
+  echo "This normally means the build host is NOT Ubuntu 24.04 / Pop!_OS 24.04: the curated" >&2
+  echo "list uses 24.04 't64' names. The build host is pinned to ubuntu-24.04 in" >&2
+  echo ".github/workflows/build.yml; if you built on another distro, update" >&2
+  echo "packaging/ubuntu-24.04.depends for that host. Failing so a phantom can never ship." >&2
+  exit 1
+fi
+
+# Join as the control-field value (comma-separated, the dpkg convention).
+DEPENDS="$(printf '%s, ' "${_deps[@]}")"
+DEPENDS="${DEPENDS%, }"
 
 if [ ! -x "$ONEDIR/OwnVoiceReader" ]; then
   echo "error: $ONEDIR/OwnVoiceReader not found — run the PyInstaller build first:" >&2
@@ -225,7 +121,7 @@ cat > "$DEBDIR/usr/share/applications/$APP.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
 Name=OwnVoiceReader
-GenericName=Local paper reader
+GenericName: Local paper reader
 Comment=Read a paper aloud with a local voice; your model, your voice, your machine.
 Exec=ownvoicereader %F
 Icon=ownvoicereader
@@ -239,12 +135,13 @@ if [ -f "$ICON_SRC" ]; then
   cp "$ICON_SRC" "$DEBDIR/usr/share/icons/hicolor/256x256/apps/ownvoicereader.png"
 fi
 
-# 5) control — package metadata + the Qt/Chromium runtime deps resolved for the build
-#    host above ($DEPENDS). The app is self-contained (Qt/Chromium/onnxruntime/piper
-#    are all bundled), so it needs only the system runtime a base graphical
-#    Ubuntu/Debian may not ship (notably libEGL, which libGL does not provide — the
-#    usual "No Qt bindings could be found" cause). Resolving the names per-host keeps
-#    the .deb installable on the distro it was built on across the "t64" transition.
+# 5) control — package metadata + the curated, installability-gated Qt/Chromium runtime
+#    deps ($DEPENDS, read from packaging/ubuntu-24.04.depends above). The app is
+#    self-contained (Qt/Chromium/onnxruntime/piper are all bundled), so it needs only
+#    the system runtime a base graphical Ubuntu/Debian may not ship (notably libEGL,
+#    which libGL does not provide — the usual "No Qt bindings could be found" cause).
+#    The list is frozen + gated: every name must resolve on the build host, so it
+#    cannot drift into a host-only phantom that breaks install on a user's machine.
 cat > "$DEBDIR/DEBIAN/control" <<EOF
 Package: $APP
 Version: $VERSION

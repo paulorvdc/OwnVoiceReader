@@ -1,0 +1,143 @@
+# Curated .deb Depends for OwnVoiceReader — Ubuntu 24.04 / Pop!_OS 24.04 (glibc 2.39,
+# "t64" transitional names). This is a FROZEN, hand-verified list, NOT a per-host
+# `ldd`/`dpkg -S` derivation.
+#
+# WHY frozen: the previous `ldd`+`dpkg -S` derivation ran on the CI build host and
+# resolved a bundled lib to a package that exists ONLY on that host (e.g. `libglycin-2-0`,
+# a 26.04-only app-support lib for the GNOME `loupe` viewer), which then broke the .deb on
+# a 24.04 target ("depends on libglycin-2-0 but it is not installable"). A frozen list
+# cannot drift with the build host.
+#
+# This list was extracted from a .deb that installs and opens the window on a Pop!_OS 24.04
+# box, and is installability-gated in make_deb.sh: every name must `apt-cache show` /
+# `dpkg -s` on the build host or the build FAILS, so a phantom can never ship.
+#
+# The build host is PINNED to ubuntu-24.04 (see .github/workflows/build.yml) so these t64
+# names match the target. If you build on a different Ubuntu, the gate fails loudly.
+#
+# Format: one package per line. Lines starting with '#' (this comment) and blank lines are
+# ignored. Do not add application/meta packages (firefox, vlc, …) — only the system libs the
+# bundled Qt/Chromium runtime links against.
+libapparmor1
+libasound2t64
+libasyncns0
+libatk1.0-0t64
+libatk-bridge2.0-0t64
+libatspi2.0-0t64
+libavahi-client3
+libavahi-common3
+libblkid1
+libbrotli1
+libbsd0
+libbz2-1.0
+libc6
+libcairo2
+libcairo-gobject2
+libcap2
+libcom-err2
+libcups2t64
+libdatrie1
+libdbus-1-3
+libdrm2
+libegl1
+libepoxy0
+libexpat1
+libffi8
+libflac12t64
+libfontconfig1
+libfreetype6
+libfribidi0
+libgbm1
+libgcc-s1
+libgcrypt20
+libgdk-pixbuf-2.0-0
+libgl1
+libglib2.0-0t64
+libglvnd0
+libglx0
+libgmp10
+libgnutls30t64
+libgpg-error0
+libgraphite2-3
+libgssapi-krb5-2
+libgtk-3-0t64
+libharfbuzz0b
+libhogweed6t64
+libidn2-0
+libjpeg-turbo8
+libk5crypto3
+libkeyutils1
+libkrb5-3
+libkrb5support0
+libltdl7
+liblz4-1
+liblzma5
+libmd0
+libmount1
+libmp3lame0
+libmpg123-0t64
+libnettle8t64
+libnspr4
+libnss3
+libodbc2
+libogg0
+libopus0
+libp11-kit0
+libpango-1.0-0
+libpangocairo-1.0-0
+libpangoft2-1.0-0
+libpcre2-8-0
+libpcsclite1
+libpixman-1-0
+libpng16-16t64
+libpulse0
+libqt6opengl6t64
+libselinux1
+libsndfile1
+libspeechd2
+libstdc++6
+libsystemd0
+libtasn1-6
+libthai0
+libudev1
+libunistring5
+libvorbis0a
+libvorbisenc2
+libwayland-client0
+libwayland-cursor0
+libwayland-egl1
+libwayland-server0
+libx11-6
+libx11-xcb1
+libxau6
+libxcb1
+libxcb-cursor0
+libxcb-dri3-0
+libxcb-glx0
+libxcb-icccm4
+libxcb-image0
+libxcb-keysyms1
+libxcb-randr0
+libxcb-render0
+libxcb-render-util0
+libxcb-shape0
+libxcb-shm0
+libxcb-sync1
+libxcb-util1
+libxcb-xfixes0
+libxcb-xkb1
+libxcomposite1
+libxcursor1
+libxdamage1
+libxdmcp6
+libxext6
+libxfixes3
+libxi6
+libxinerama1
+libxkbcommon0
+libxkbcommon-x11-0
+libxkbfile1
+libxrandr2
+libxrender1
+libxtst6
+libzstd1
