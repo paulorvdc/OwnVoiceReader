@@ -12,7 +12,7 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.2.3` — the initial build plan (M0–M6) is complete** (shipped in
+> **This is `v0.2.4` — the initial build plan (M0–M6) is complete** (shipped in
 > **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
 > **desktop install in general** — how the native window fails safely when it can't
 > open, on every OS. Both finishing milestones — **M5** (the low-vision-first UI revamp)
@@ -36,6 +36,16 @@ and the callouts are already RTD-ready.
 > and the browser/terminal handoff to a per-user **log file** (on a Linux menu launch
 > `stdout` is `/dev/null`, so `v0.2.2`'s fix was invisible there — the "no fallback I
 > can see" report).
+>
+> **`v0.2.4` — repairs the Linux artifacts `v0.2.3` shipped:** GitHub's `ubuntu-latest`
+> runner silently rolled `24.04 → 26.04` (glibc `2.39 → 2.43`), so the CI-built
+> **`.deb`/AppImage** broke on a Pop!_OS **24.04** target — the window wouldn't open
+> (the bundled `libglib` needs a `GLIBC_2.43` the `2.39` target lacks → *"No Qt
+> bindings"*) and the `.deb` wouldn't install (its `Depends` named `libglycin-2-0`, a
+> `26.04`-only package → *"no installation candidate"*). The build host is now **pinned
+> to `ubuntu-24.04`**, with a **glibc canary** and a **frozen, installability-gated
+> `.deb` `Depends`** so a future runner roll fails the build loudly instead of shipping
+> a broken installer.
 >
 > **Two ways to install — pick one:**
 >

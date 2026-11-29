@@ -21,7 +21,7 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.2.3` — the initial build plan (M0–M6) is complete**
+**OwnVoiceReader is at `v0.2.4` — the initial build plan (M0–M6) is complete**
 (shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
 **`v0.2.2`** hardens the **desktop install in general** — how the native window
 behaves when it can't open, on every OS. Every milestone in
@@ -50,7 +50,19 @@ working-directory bug had it silently drop out of even `v0.2.2`'s release, despi
 `libxcb-*`, `libgtk-3-0`, the ones behind *"No Qt bindings"*); and a **menu-launched**
 window failure now writes its diagnostics and the browser/terminal handoff to a per-user
 **log file** (on a Linux menu launch `stdout` is `/dev/null`, not `None`, so `v0.2.2`'s
-fix was invisible there — the "no fallback I can see" report). **Every feature from `v0.1.0` still
+fix was invisible there — the "no fallback I can see" report). **`v0.2.4`** repairs the
+Linux artifacts `v0.2.3` shipped: GitHub's `ubuntu-latest` runner silently rolled
+`24.04 → 26.04` (glibc `2.39 → 2.43`) between releases, so every artifact CI cut since was
+built on a glibc-`2.43` host and broke on a Pop!_OS **24.04** install target — the window
+wouldn't open (the bundled `libglib` needs a `GLIBC_2.43` the `2.39` target lacks, so
+*"No Qt bindings"*) and the `.deb` wouldn't install (its `Depends` named `libglycin-2-0`, a
+`26.04`-only package, so *"no installation candidate"*). It now **pins the build host to
+`ubuntu-24.04`** (matching the `2.39` target) and adds **two guards** so a future runner roll
+fails the build loudly instead of shipping broken artifacts: a **glibc canary**
+(`diagnose_build.py` fails if any bundled lib needs `GLIBC > 2.39` — the *"window won't open"*
+guard) and a **frozen, installability-gated `.deb` `Depends`** (`make_deb.sh` reads a
+hand-verified package list and fails if any name is unresolvable on the build host — the
+*"won't install"* guard). **Every feature from `v0.1.0` still
 works** (voice-first reading, OCR, optional vision, live config); M5 + M6 are *new*
 capabilities layered on top, which is why the plan-completing release was the
 **minor** bump (`0.2.0`) and these are **patch** bumps on top of it.
