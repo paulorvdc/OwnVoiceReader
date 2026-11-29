@@ -7,7 +7,7 @@ name = "ownvoicereader"
 # The single source of truth for the package version. Every consumer (the
 # __version__ export, the FastAPI app version, the .deb / .exe installers, the
 # CI artifact glob) derives from THIS — nothing else hardcodes it.
-version = "0.2.2"
+version = "0.2.3"
 description = "your model, your voice, your machine — a local LLM-based paper reader that explains figures/tables when referenced"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -12,7 +12,7 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.2.2` — the initial build plan (M0–M6) is complete** (shipped in
+> **This is `v0.2.3` — the initial build plan (M0–M6) is complete** (shipped in
 > **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
 > **desktop install in general** — how the native window fails safely when it can't
 > open, on every OS. Both finishing milestones — **M5** (the low-vision-first UI revamp)
@@ -27,6 +27,15 @@ and the callouts are already RTD-ready.
 > the **Windows post-install console-less crash** is fixed (a log file stands in for the
 > missing `stdout`/`stderr`); the **Linux AppImage** ships again; and the **Linux
 > `.deb`** declares its Qt/Chromium runtime deps so the window opens on a stock machine.
+>
+> **`v0.2.3` — desktop-install fixes, completed end-to-end:** the **Linux AppImage**
+> now actually builds (a working-directory bug had it silently drop out of even
+> `v0.2.2`'s release); the **Linux `.deb`** declares the *complete* Qt/Chromium runtime
+> (derived from the bundled binaries at build time — ~120 libs, the ones behind
+> *"No Qt bindings"*); and a **menu-launched** window failure now writes its diagnostics
+> and the browser/terminal handoff to a per-user **log file** (on a Linux menu launch
+> `stdout` is `/dev/null`, so `v0.2.2`'s fix was invisible there — the "no fallback I
+> can see" report).
 >
 > **Two ways to install — pick one:**
 >

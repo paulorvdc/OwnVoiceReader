@@ -21,7 +21,7 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.2.2` — the initial build plan (M0–M6) is complete**
+**OwnVoiceReader is at `v0.2.3` — the initial build plan (M0–M6) is complete**
 (shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
 **`v0.2.2`** hardens the **desktop install in general** — how the native window
 behaves when it can't open, on every OS. Every milestone in
@@ -42,7 +42,15 @@ log file now stands in); it **restores the Linux AppImage**, which had been
 silently dropping out of releases; and it makes the **Linux `.deb` declare its
 Qt/Chromium runtime deps** (`libEGL`, `libnss3`, …, resolved per build-distro so it
 installs on both Ubuntu 22.04 and 24.04), so the window opens on a stock machine
-instead of *"No Qt bindings could be found"*. **Every feature from `v0.1.0` still
+instead of *"No Qt bindings could be found"*. **`v0.2.3`** closes the three gaps that
+left `v0.2.2`'s fixes only half-landed: the **Linux AppImage** now actually builds (a
+working-directory bug had it silently drop out of even `v0.2.2`'s release, despite being
+"restored"); the **Linux `.deb`** now declares the *complete* Qt/Chromium runtime
+(derived from the bundled binaries at build time — ~120 libs incl. `libepoxy0`,
+`libxcb-*`, `libgtk-3-0`, the ones behind *"No Qt bindings"*); and a **menu-launched**
+window failure now writes its diagnostics and the browser/terminal handoff to a per-user
+**log file** (on a Linux menu launch `stdout` is `/dev/null`, not `None`, so `v0.2.2`'s
+fix was invisible there — the "no fallback I can see" report). **Every feature from `v0.1.0` still
 works** (voice-first reading, OCR, optional vision, live config); M5 + M6 are *new*
 capabilities layered on top, which is why the plan-completing release was the
 **minor** bump (`0.2.0`) and these are **patch** bumps on top of it.
