@@ -12,7 +12,7 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.2.4` — the initial build plan (M0–M6) is complete** (shipped in
+> **This is `v0.2.5` — the initial build plan (M0–M6) is complete** (shipped in
 > **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
 > **desktop install in general** — how the native window fails safely when it can't
 > open, on every OS. Both finishing milestones — **M5** (the low-vision-first UI revamp)
@@ -46,6 +46,16 @@ and the callouts are already RTD-ready.
 > to `ubuntu-24.04`**, with a **glibc canary** and a **frozen, installability-gated
 > `.deb` `Depends`** so a future runner roll fails the build loudly instead of shipping
 > a broken installer.
+>
+> **`v0.2.5` — two install-time defects `v0.2.4` left:** on **Windows** the reader zipped
+> through the paper with **no audible voice** (a frozen GUI `.exe` does not flush its
+> stdout through a pipe, so Piper's `--output-raw` handed the app 0 bytes per cue — the
+> *synthesis* was fine, the *delivery* broke; it now writes the WAV to a temp file and
+> reads it back, the path delivered on every OS); on **Linux** the `.deb` installed and
+> opened the window but **never showed in the application menu** (its `.desktop` had
+> `GenericName:` with a colon instead of `GenericName=`, so the entry was invalid and
+> skipped — fixed, with `postinst`/`postrm` refreshing the caches so the entry + icon
+> register on install).
 >
 > **Two ways to install — pick one:**
 >

@@ -21,7 +21,7 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.2.4` — the initial build plan (M0–M6) is complete**
+**OwnVoiceReader is at `v0.2.5` — the initial build plan (M0–M6) is complete**
 (shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
 **`v0.2.2`** hardens the **desktop install in general** — how the native window
 behaves when it can't open, on every OS. Every milestone in
@@ -65,7 +65,23 @@ hand-verified package list and fails if any name is unresolvable on the build ho
 *"won't install"* guard). **Every feature from `v0.1.0` still
 works** (voice-first reading, OCR, optional vision, live config); M5 + M6 are *new*
 capabilities layered on top, which is why the plan-completing release was the
-**minor** bump (`0.2.0`) and these are **patch** bumps on top of it.
+**minor** bump (`0.2.0`) and these are **patch** bumps on top of it. **`v0.2.5`** fixes
+the two install-time defects `v0.2.4`'s artifacts still had. On **Windows** the reader
+**zipped through the paper with no audible voice**: a frozen GUI-subsystem `.exe` (the
+`OV_CONSOLE=0` release build) does not flush its stdout through a pipe, so Piper's
+`--output-raw` handed the app **0 bytes per cue** — a 0-length WAV (`dur=Infinity`) the
+`<audio>` element ended instantly, advancing the cue without sound; the *synthesis* was
+fine (3.5 s of audio on the box), it was the *delivery* that broke. It now writes Piper's
+WAV to a **temp file** (`--output-dir`) and reads it back — the one path delivered on every
+OS — and a **model-free unit guard** plus a **`diagnose_tts.py`** probe (now run in CI on
+every OS) close the blind spot that let the bug ship: `smoke_tts.py` had tested the
+`--output-dir` path the *app* no longer used, so CI stayed green while Windows was broken.
+On **Linux** the `.deb` installed and opened the window but **never appeared in the
+application menu**: its `.desktop` had `GenericName:` (a colon) instead of `GenericName=`,
+which made the entry invalid, so `Gio.DesktopAppInfo` returned `NULL` and gnome-shell
+skipped it; the trailing `;` on `Categories`/`MimeType` is dropped and `postinst`/`postrm`
+refresh the desktop-entry + icon caches so the entry and icon register **on the very
+install that ships them**.
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port
