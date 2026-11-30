@@ -121,13 +121,13 @@ cat > "$DEBDIR/usr/share/applications/$APP.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
 Name=OwnVoiceReader
-GenericName: Local paper reader
+GenericName=Local paper reader
 Comment=Read a paper aloud with a local voice; your model, your voice, your machine.
 Exec=ownvoicereader %F
 Icon=ownvoicereader
 Terminal=false
-Categories=Office;Viewer;Utility;
-MimeType=application/pdf;
+Categories=Office;Viewer;Utility
+MimeType=application/pdf
 DESK
 
 # 4) The icon (so the menu / launcher shows the app's icon, not a generic one).
@@ -156,6 +156,27 @@ Description: OwnVoiceReader - read a paper aloud with a local voice
  paper in its own native window and reads it aloud with a fully local TTS voice
  (offline, no cloud). Ships core + vision + ocr + a bundled voice.
 EOF
+
+# 6) Maintainer scripts: refresh the desktop-entry + icon caches so the app
+#    registers in the menu and shows its icon on the very install that ships it
+#    (gnome-shell caches per session; without these the entry appears only after
+#    a re-login or a manual `update-desktop-database`). Both no-op cleanly on a
+#    headless install, so they never break a non-graphical host.
+cat > "$DEBDIR/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+update-desktop-database -q /usr/share/applications 2>/dev/null || true
+gtk-update-icon-cache   -q /usr/share/icons/hicolor 2>/dev/null || true
+exit 0
+EOF
+chmod +x "$DEBDIR/DEBIAN/postinst"
+
+cat > "$DEBDIR/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+update-desktop-database -q /usr/share/applications 2>/dev/null || true
+gtk-update-icon-cache   -q /usr/share/icons/hicolor 2>/dev/null || true
+exit 0
+EOF
+chmod +x "$DEBDIR/DEBIAN/postrm"
 
 # --root-owner-group (dpkg 1.22.7+) silences a benign "root-owned files" warning; on
 # older dpkg it is unknown, so fall back to a plain build (the cp is as the current
