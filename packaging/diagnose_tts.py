@@ -38,7 +38,6 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-APP = "OwnVoiceReader"
 # The sentinel that turns the frozen binary into a Piper subprocess (see
 # ownvoicereader.voice.tts_engine.PIPER_SENTINEL / packaging/ownvoicereader_entry.py).
 PIPER_SENTINEL = "--__ov_piper"
@@ -49,57 +48,32 @@ TEXT = "Hello. This is the bundled Piper voice, reading a paper at a measured ac
 
 
 # --------------------------------------------------------------------------- #
-# Locate the binary + the voice model, the way the app does (per-platform).
+# Locate the binary + the voice model — reuse smoke_tts.py's proven per-OS
+# locators (they handle the Linux/Windows one-dir AND the macOS .app layout),
+# with an OV_BIN / OV_MODEL override for a local run against an installed exe.
+# Reusing them (rather than re-deriving the layout) keeps the two probes in sync
+# and is what fixes the macOS `.app` case this probe first missed.
 # --------------------------------------------------------------------------- #
+# smoke_tts.py lives next to this file; put its dir on the path so the import
+# resolves however this script is invoked (CI runs `python packaging/...`).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from smoke_tts import _bundled_voice, _main_binary  # noqa: E402
+
+
 def _find_binary() -> Path | None:
-    """The single native executable: an override, the CI dist/, or a Windows install."""
+    """The single native executable: an OV_BIN override, else smoke_tts' per-OS finder."""
     if os.environ.get("OV_BIN"):
         p = Path(os.environ["OV_BIN"])
         return p if p.exists() else None
-    is_win = os.name == "nt"
-    exe = f"{APP}.exe" if is_win else APP
-    # CI: the one-dir bundle the build just produced.
-    for cand in (REPO / "dist" / APP / exe, REPO / "dist" / APP / exe):
-        if cand.exists():
-            return cand
-    # Local: a common install location (Inno's default Program Files dir).
-    if is_win:
-        for base in (r"C:\Program Files\OwnVoiceReader",
-                     r"C:\Program Files (x86)\OwnVoiceReader"):
-            cand = Path(base) / exe
-            if cand.exists():
-                return cand
-    return None
+    return _main_binary()
 
 
 def _find_model() -> Path | None:
-    """The voice .onnx: an override, the bundled voice under dist/, or the user cache."""
+    """The voice .onnx: an OV_MODEL override, else smoke_tts' bundled-voice finder."""
     if os.environ.get("OV_MODEL"):
         p = Path(os.environ["OV_MODEL"])
         return p if p.exists() else None
-    # CI: the bundled voice the build carried into the bundle's voice/models dir.
-    for base in (REPO / "dist" / APP / "_internal" / "voice" / "models",
-                 REPO / "dist" / APP / "voice" / "models"):
-        if base.is_dir():
-            found = next(base.glob("*.onnx"), None)
-            if found:
-                return found
-    # Local: the user voice cache (where the app downloads the model on first run).
-    if os.name == "nt":
-        for base in (Path(os.path.expanduser("~")) / ".cache" / "ownvoicereader" / "voices",
-                     Path(os.environ.get("LOCALAPPDATA", "")) / "ownvoicereader" / "voices"
-                     if os.environ.get("LOCALAPPDATA") else None):
-            if base and base.is_dir():
-                found = next(base.glob("*.onnx"), None)
-                if found:
-                    return found
-    else:
-        base = Path(os.path.expanduser("~")) / ".cache" / "ownvoicereader" / "voices"
-        if base.is_dir():
-            found = next(base.glob("*.onnx"), None)
-            if found:
-                return found
-    return None
+    return _bundled_voice(REPO / "dist")
 
 
 # --------------------------------------------------------------------------- #
