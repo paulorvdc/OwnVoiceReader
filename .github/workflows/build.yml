@@ -160,6 +160,15 @@ jobs:
         # per-platform executable and feeds it the PIPER_SENTINEL).
         run: python packaging/smoke_tts.py
 
+      - name: Diagnose TTS — the app's REAL output path (the v0.2.5 Windows voice guard)
+        # smoke_tts.py proves the binary can write a WAV to --output-dir, but the old app
+        # asked Piper for audio over a *stdout pipe* (--output-raw) — a path smoke_tts.py
+        # never exercised, which is why CI was green while Windows zipped with no voice.
+        # diagnose_tts.py runs the app's EXACT per-cue invocation on both paths: it REPORTS
+        # the --output-raw pipe (0 bytes on a frozen GUI exe is the bug, non-fatal) and
+        # GUARDS the --output-dir file path (a non-empty WAV must appear, on every OS).
+        run: python packaging/diagnose_tts.py
+
       - name: Report bundle size
         # Shell-agnostic (works on Linux/macOS/Windows): a single Python one-liner,
         # no `du`/`||` (those don't exist in PowerShell).

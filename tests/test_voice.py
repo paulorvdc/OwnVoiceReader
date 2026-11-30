@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import wave
+from pathlib import Path
 
 import pytest
 
@@ -60,6 +61,56 @@ def test_piper_smoke_if_available():
         pytest.skip("piper not the active engine")
     wav = asyncio.run(eng.synthesize("Hello. This is a smoke test."))
     assert wav and wav[:4] == b"RIFF"
+
+
+def test_piper_uses_file_output_not_stdout(monkeypatch, tmp_path):
+    """Regression guard (v0.2.5): Piper's WAV goes to a temp FILE (--output-dir) and is
+    read back — never a stdout pipe. A frozen Windows GUI-subsystem exe (the OV_CONSOLE=0
+    release build) does not flush stdout through a pipe, so --output-raw once handed the
+    app 0 bytes per cue -> a 0-length WAV -> the reader zipped with no voice. The source
+    must stay on the file path on every platform. Model-free + deterministic: subprocess.run
+    is mocked, so this runs on every push with no build and no voice model."""
+    import ownvoicereader.voice.tts_engine as mod
+    from ownvoicereader.voice.tts_engine import PiperEngine
+    from ownvoicereader.voice.styles import get_style
+
+    # A resolvable model (so _model_path() succeeds) + a "binary" that exists. Its contents
+    # don't matter — subprocess.run is mocked, so only the *command we build* is asserted.
+    fake_bin = tmp_path / "OwnVoiceReader"
+    fake_bin.write_text("X")
+    voice_dir = tmp_path / "voices"
+    voice_dir.mkdir()
+    onnx = voice_dir / "en_US-lessac-medium.onnx"
+    onnx.write_bytes(b"FAKE-ONNX")
+    (onnx.with_suffix(".onnx.json")).write_text('{"sampling_rate": 22050}')
+
+    eng = PiperEngine(binary=str(fake_bin), voice_dir=voice_dir, self_mode=False)
+    style = get_style("academic-calm")
+
+    captured = {}
+    WAV = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 16 + b"data" + b"\x00" * 200
+
+    def fake_run(cmd, input=None, capture_output=False, timeout=None):
+        """Emulate Piper writing a non-empty WAV to the --output-dir we were handed."""
+        captured["cmd"] = cmd
+        out_dir = cmd[cmd.index("--output-dir") + 1]
+        (Path(out_dir) / "out.wav").write_bytes(WAV)
+
+        class _CP:  # a stand-in for subprocess.CompletedProcess
+            returncode = 0
+            stdout = b""  # the bug's signature: an empty stdout we must NOT read back
+            stderr = b""
+        return _CP()
+
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+
+    result = eng._synthesize_sync("hello world, a non-empty cue", style, None)
+
+    cmd = captured["cmd"]
+    assert "--output-dir" in cmd, "must write Piper's WAV to a temp file, not a stdout pipe"
+    assert "--output-raw" not in cmd, "regressed to the stdout-pipe path that broke Windows"
+    assert result == WAV, "must read the WAV back from the file, not from proc.stdout"
+    assert result[:4] == b"RIFF"
 
 
 # --------------------------------------------------------------------------- #

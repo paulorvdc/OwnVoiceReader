@@ -11,9 +11,11 @@ two modes, selected by a sentinel in ``argv``:
     never the normal path.
 
   * **Piper mode** (``--__ov_piper``): when the app needs speech it re-runs *itself*
-    as ``<this-binary> --__ov_piper --model ... --data-dir ... --output-raw`` and
-    pipes the text on stdin. We strip the sentinel and run Piper's own CLI, so the
-    same frozen binary doubles as the TTS subprocess — self-contained and offline.
+    as ``<this-binary> --__ov_piper --model ... --data-dir ... --output-dir <dir>``
+    with the text piped on stdin. We strip the sentinel and run Piper's own CLI, so the
+    same frozen binary doubles as the TTS subprocess — self-contained and offline. The
+    audio is written to a temp *file* (then read back by ``PiperEngine``), never a stdout
+    pipe, because a frozen Windows GUI-subsystem exe does not reliably flush its stdout.
     ``tts_engine.PiperEngine`` builds that invocation when it detects this binary is
     the app (frozen), not an external piper.
 """

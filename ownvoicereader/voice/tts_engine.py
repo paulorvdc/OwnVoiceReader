@@ -168,10 +168,20 @@ class PiperEngine(TtsEngine):
         # hand it the sentinel that the entry uses to dispatch to Piper's CLI.
         if self.self_mode:
             cmd.append(PIPER_SENTINEL)
+        # Write the WAV to a temp FILE, never a stdout pipe. A frozen Windows
+        # GUI-subsystem exe (the OV_CONSOLE=0 release build) does not reliably
+        # flush its stdout through a pipe, so --output-raw handed the parent 0
+        # bytes -> a 0-length WAV per cue -> dur=Infinity -> the reader zipped
+        # through the paper with no audible voice. A file is delivered on every
+        # OS (CI's smoke_tts.py --output-dir path proves it everywhere), so it
+        # is the one mechanism that works on every platform; piper's own .wav
+        # carries its own sample rate, so we read it back verbatim rather than
+        # wrapping raw PCM ourselves.
+        out_dir = tempfile.mkdtemp(prefix="ov_tts_")
         cmd += [
             "--model", str(model),
             "--data-dir", str(self.voice_dir),
-            "--output-raw",
+            "--output-dir", out_dir,
         ]
         if style.length_scale is not None:
             cmd += ["--length-scale", f"{style.length_scale}"]
@@ -184,16 +194,22 @@ class PiperEngine(TtsEngine):
                 cmd, input=text.encode("utf-8"), capture_output=True,
                 timeout=120,
             )
+            if proc.returncode != 0:
+                raise TtsUnavailable(
+                    f"piper failed (rc={proc.returncode}): {proc.stderr.decode()[:300]}"
+                )
+            wavs = sorted(Path(out_dir).glob("*.wav"))
+            if not wavs:
+                raise TtsUnavailable(
+                    f"piper produced no WAV output: {proc.stderr.decode()[:300]}"
+                )
+            return wavs[0].read_bytes()
         except FileNotFoundError as exc:
             raise TtsUnavailable(f"piper binary not found: {self.binary}") from exc
         except subprocess.TimeoutExpired as exc:
             raise TtsUnavailable("piper timed out synthesizing a chunk") from exc
-        if proc.returncode != 0:
-            raise TtsUnavailable(
-                f"piper failed (rc={proc.returncode}): {proc.stderr.decode()[:300]}"
-            )
-        # --output-raw => raw PCM16LE at the model sample rate; wrap in WAV.
-        return wrap_pcm16_le(proc.stdout, self.sample_rate, self.channels, 16)
+        finally:
+            shutil.rmtree(out_dir, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- #
