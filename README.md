@@ -21,7 +21,7 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.2.5` — the initial build plan (M0–M6) is complete**
+**OwnVoiceReader is at `v0.3.0` — the initial build plan (M0–M6) is complete**
 (shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
 **`v0.2.2`** hardens the **desktop install in general** — how the native window
 behaves when it can't open, on every OS. Every milestone in
@@ -81,7 +81,27 @@ application menu**: its `.desktop` had `GenericName:` (a colon) instead of `Gene
 which made the entry invalid, so `Gio.DesktopAppInfo` returned `NULL` and gnome-shell
 skipped it; the trailing `;` on `Categories`/`MimeType` is dropped and `postinst`/`postrm`
 refresh the desktop-entry + icon caches so the entry and icon register **on the very
-install that ships them**.
+install that ships them**. **`v0.3.0`** hardens the **reading order and the section
+structure** — the two things that decide *what the narration hears and in what order*
+— a key-aspect change but **no feature is broken or removed**, so it is a **minor**
+bump on the `0.2.x` line rather than a major. **Reading order:** a **full-width element
+(a wide table or figure) no longer collapses a 2-column page to a single column** — it
+is now read as a **single spanning lane** (its rows in reading order) and the body
+around it keeps its **left-column-then-right-column** order, so the body below a wide
+table (e.g. Springer's *Table 7*) is no longer read with the two columns *interleaved*;
+the slow table detection runs **once** (the figure/table blocks and their bboxes come
+from a single pass) and a genuinely single-column paper is never dragged into false
+columns. **Sections:** the false **"abstract" / "references"** section breaks are gone —
+a table cell like *"Abstract of not all papers…"* or a body sentence like
+*"references citation contexts…"* no longer opens a section, because a landmark is
+recognized by its **heading shape** (the keyword must *open* the block — start, then a
+separator, then a Capital or the end, not a lowercase continuation) plus **position**
+(abstract in the front matter, references in the back matter) plus a **singleton** rule,
+so each paper gets its **one real Abstract and one real References** instead of a dozen
+echoes; the check is **font-cue-free**, so it holds on OCR'd scans. **Reporting:** a new
+*"Reporting a reading-order or section bug"* section (here and in the quickstart) — there
+is deliberately **no `--dump-order` flag** (the fix is heuristics-only), so a **`-vv`
+log** plus the issue tracker is how a regression is reported.
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port
@@ -588,6 +608,51 @@ hard rule: no proprietary cloud provider is referenced anywhere in the configura
 surface (the env allow-list + the persisted settings), no field is credential-shaped,
 and a save with every provider env var exported leaks none — while the host *endpoint*
 still is.
+
+---
+
+## Reporting a reading-order or section bug
+
+OwnVoice reads a paper by (1) laying the text out in reading order
+(columns → full-width tables/figures as *lanes* → body columns), then
+(2) marking **sections** (abstract, keywords, references, …) for the
+narration's structural cues. If a paper reads out of order, or a section is
+missed / over-reported — for example, "Abstract" / "References" headings that
+are really table cells or body sentences, or a 2-column page whose columns
+come out *interleaved* after a wide table — that is exactly the kind of bug
+we want to hear about.
+
+There is no `--dump-order` flag by design: the fix for these bugs is
+**heuristics-only** (geometry + heading shape, no VLM/OCR refinement), so the
+only thing that pins down a regression is the log. To report one:
+
+1. **Reproduce with verbose logging.** Run the paper with `-vv` and keep the
+   log — it prints the detected reading order, the gutter/columns found per
+   page, and the sections the detector opened:
+
+   ```bash
+   ownvoicereader path/to/paper.pdf -vv 2> reading.log   # headless
+   # or, from the web UI, start the server with:
+   ownvoicereader --vv 2> reading.log                     # then upload the PDF
+   ```
+
+2. **Say what you expected vs. what you got**, and point at the spot:
+   - *Reading order* — "on page N (printed page M) the right column is read
+     before the left" / "a table at the top made the body below come out
+     column-by-column interleaved".
+   - *Sections* — "a 'References' heading in the body was announced as a
+     section" / "the real Abstract was not announced".
+
+3. **Open an issue** at
+   <https://github.com/paulorvdc/OwnVoiceReader/issues> with:
+   - the PDF (or, if you can't share it, a short transcript of the offending
+     passage — the page, the printed page number, and the surrounding lines);
+   - the version (`ownvoicereader --version`) and OS;
+   - the `-vv` log (or the relevant slice of it).
+
+   The log + the page / printed-page location is all we need: it shows the
+   columns the gutter detector found and the sections it opened, which is what
+   tells us *why* the order or the section split went wrong.
 
 ---
 

@@ -22,6 +22,7 @@ from .figure_table import (
     add_figure_table_blocks,
     extract_tables,
     extract_figures,
+    extract_figure_table,
     render_region,
 )
 from .ocr import (
@@ -48,6 +49,7 @@ __all__ = [
     "order_lines",
     "extract_tables",
     "extract_figures",
+    "extract_figure_table",
     "add_figure_table_blocks",
     "render_region",
     # M3: OCR fallback for pages without a text layer.
@@ -111,12 +113,18 @@ def build_document(doc: ReadingDocument, source: PdfSource | None = None,
                     len(doc.sparse_pages),
                 )
 
-        doc.blocks = order_lines(lines, geometry, doc.page_count)
-        # Figures + tables (M2 C2): appended after the reading-ordered text blocks.
-        # Skip the OCR'd (fully-scanned) pages — their single raster is the whole
-        # page (the text we just read), not a figure or table.
-        add_figure_table_blocks(doc, source=source,
-                                skip_pages=set(doc.ocr_pages))
+        # Figures + tables (M2 C2) *and their full-width element bboxes* —
+        # collected in ONE find_tables pass (so the slow table detection runs
+        # once): the blocks are appended after the reading-ordered text blocks,
+        # and the bboxes feed reading order (M1.6) so a wide table is read as a
+        # single-column spanning lane and the body around it keeps its 2-column
+        # reading order. Skip the OCR'd (fully-scanned) pages — their single
+        # raster is the whole page (the text we just read), not a figure/table.
+        ft_blocks, element_bboxes = extract_figure_table(
+            doc, source=source, skip_pages=set(doc.ocr_pages))
+        doc.blocks = order_lines(lines, geometry, doc.page_count,
+                                 element_bboxes=element_bboxes)
+        doc.blocks.extend(ft_blocks)
     finally:
         if owns:
             source.close()

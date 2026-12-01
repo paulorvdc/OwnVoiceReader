@@ -368,3 +368,87 @@ def test_prev_section_skip_clamps_at_first():
     orch.pos = 0
     assert orch.prev_section_skip() == 0
     assert orch._announce_next is False        # the title is not an announced kind
+
+
+# --------------------------------------------------------------------------- #
+# M1.6: front/back-matter landmarks by *heading shape* (no false sections)
+#
+# A table cell ("Abstract of not all…"), a list entry ("References: [1]…"), and a
+# body sentence ("references citation contexts…") must NOT open a section — only a
+# heading-shape opener (keyword + separator + Capital/end) does, and each landmark
+# is a singleton in its canonical region. The detection is font-cue-free, so it
+# also holds on OCR'd scans (font_size=0, is_bold=False).
+# --------------------------------------------------------------------------- #
+def _doc_from(blocks):
+    d = ReadingDocument()
+    d.blocks = blocks
+    d.page_count = max((b.page for b in blocks), default=0) + 1
+    return d
+
+
+def test_table_cells_and_body_sentences_are_not_sections():
+    """The reported false positives: a "Abstract of…" table cell, a "References:
+    [1]…" list entry, and a "references citation contexts…" body sentence must not
+    become sections (a lowercase continuation is not a heading, and a front-matter
+    "References:" fails the back-matter position guard)."""
+    blocks = [
+        B("The Paper Title", 0, 50, 60, fs=17),
+        B("Abstract of not all papers carry a usable metadata field here.", 0, 50, 100, fs=9),
+        B("References: [1] Smith, J. A survey. 2020.", 1, 50, 100, fs=9),
+        B("references citation contexts are important for evaluation.", 1, 50, 200, fs=9),
+        B("1 Introduction", 0, 50, 200, fs=11, bold=True),
+        B("Introduction body sentence here for the reader to hear and follow.", 0, 50, 216, fs=9),
+    ]
+    secs = detect_sections(blocks)
+    kinds = [s.kind for s in secs]
+    assert "abstract" not in kinds, [s.label for s in secs]
+    assert "references" not in kinds, [s.label for s in secs]
+    # the genuine title and numbered section are still detected
+    assert kinds[0] == "title"
+    assert "section" in kinds
+
+
+def test_font_cue_free_abstract_and_references_detected():
+    """An OCR'd scan carries no font metadata (font_size=0, is_bold=False); the
+    heading-shape + position detection must still find the real Abstract (front
+    matter) and References (back matter) — it does not lean on font cues."""
+    blocks = [
+        B("The Scanned Paper", 0, 50, 60, fs=0.0),
+        B("author names and their affiliations here", 0, 50, 100, fs=0.0),
+        B("Abstract This paper does a thing and shows it works.", 0, 50, 140, fs=0.0),
+        B("intro body sentence one here for the reader to follow along.", 0, 50, 180, fs=0.0),
+        B("method body sentence here now describing the approach in detail.", 1, 50, 100, fs=0.0),
+        B("results body sentence reporting the numbers we measured here.", 1, 50, 140, fs=0.0),
+        B("References", 2, 50, 100, fs=0.0),
+        B("Smith, J. A survey of the topic. 2020.", 2, 50, 120, fs=0.0),
+    ]
+    secs = detect_sections(blocks)
+    kinds = [s.kind for s in secs]
+    assert "abstract" in kinds, [s.label for s in secs]
+    assert "references" in kinds, [s.label for s in secs]
+    # the real landmarks, not the body sentences
+    abstracts = [s for s in secs if s.kind == "abstract"]
+    refs = [s for s in secs if s.kind == "references"]
+    assert len(abstracts) == 1 and abstracts[0].label == "Abstract"
+    assert len(refs) == 1 and refs[0].label == "References"
+
+
+def test_references_singleton_takes_first_back_matter():
+    """'References' is a singleton: only the first back-matter occurrence opens the
+    section; a later echo (a duplicate heading, a 'References:' list header) does
+    not. The real heading (first) wins, not a journal that happens to be named
+    'references'."""
+    blocks = [
+        B("Title", 0, 50, 60, fs=17),
+        B("Abstract. This paper does a thing.", 0, 50, 100, fs=9),
+        B("1 Introduction", 0, 50, 140, fs=11, bold=True),
+        B("intro body one here for the reader to follow along now.", 0, 50, 160, fs=9),
+        B("References", 1, 50, 100, fs=11, bold=True),          # the real heading
+        B("Smith, J. A survey. 2020.", 1, 50, 120, fs=9),
+        B("references. J. Assoc. Inf. Sci. 66(11), 2215.", 1, 50, 140, fs=9),  # a journal named "references"
+        B("Jones, K. Another paper. 2021.", 1, 50, 160, fs=9),
+    ]
+    secs = detect_sections(blocks)
+    refs = [s for s in secs if s.kind == "references"]
+    assert len(refs) == 1, [s.label for s in secs]
+    assert refs[0].block_start == 4  # the first (real) "References" heading

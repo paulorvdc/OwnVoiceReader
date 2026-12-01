@@ -18,12 +18,32 @@ left→right — not in PyMuPDF's raw layout order. The algorithm:
 The detector is layout-agnostic: it yields 1 column when there is no gutter
 (single-column book-like PDF) and N columns when there are N gutters, so it
 works for 1-, 2-, 3- and 4-column pages without being told the count.
+
+**Full-width spans (M1.6).** A *full-width* element — a table or figure whose
+x-span covers most of the page — sits *across* the columns. Its narrow text
+cells sit *inside* the inter-column gutter and, projected over the whole page,
+fill that gutter, so the detector collapses the page to one column and the body
+*below* the element is then read with the two columns interleaved ("reads the
+two columns together"). The fix (``order_lines(..., element_bboxes=...)``):
+
+  * split the page into vertical **bands** at the full-width elements' y-extents;
+  * detect the gutter from the *clean body* — the lines *outside* every full-width
+    band — so a wide table can no longer hide it (a body-less page keeps 1
+    column; a body whose own gutter is undetectable inherits the document's
+    *modal* column layout);
+  * read each full-width element as a single-column **spanning lane** (its lines
+    in (y, x) order), interleaved between the body's column reads.
+
+When a page carries no full-width element the page is read exactly as before, so
+the behaviour is unchanged for ordinary 1-/2-/3-column pages (and for every
+caller that does not pass bboxes).
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from typing import Optional
 
 from ..model import Block, BBox
 from .text_extractor import Line
@@ -247,20 +267,211 @@ def _merge_into_blocks(column_lines: list[Line]) -> list[Block]:
     return blocks
 
 
+# --------------------------------------------------------------------------- #
+# Full-width spans: lanes + per-band gutter (M1.6)
+#
+# A full-width element (a table / figure spanning most of the page) is read as a
+# single-column *lane*; the body in the gaps between lanes is read column-by-
+# column. The gutter is detected from the *clean body* (lines outside the lanes)
+# so a wide table can't fill the inter-column gutter and collapse the page to one
+# column.
+# --------------------------------------------------------------------------- #
+def _full_width_intervals(
+    page_bboxes: list[BBox], page_width: float
+) -> list[tuple[float, float]]:
+    """The sorted, merged ``(y0, y1)`` intervals of the page's *full-width*
+    elements — a table/figure whose x-span covers at least
+    ``_FULL_WIDTH_FRACTION`` of the page. Adjacent or overlapping intervals
+    collapse into one lane (a table with a caption directly beneath it is one
+    lane, not two)."""
+    thr = _FULL_WIDTH_FRACTION * page_width
+    ivs: list[tuple[float, float]] = []
+    for bb in page_bboxes:
+        if (bb.x1 - bb.x0) < thr:
+            continue  # column-confined element: not a full-width lane
+        ivs.append((min(bb.y0, bb.y1), max(bb.y0, bb.y1)))
+    ivs.sort()
+    merged: list[tuple[float, float]] = []
+    for y0, y1 in ivs:
+        if merged and y0 <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], y1))
+        else:
+            merged.append((y0, y1))
+    return merged
+
+
+def _line_in_intervals(ln: Line, intervals: list[tuple[float, float]],
+                       tol: float = 1.0) -> bool:
+    """True if a line's vertical center sits inside any full-width interval."""
+    yc = (ln.y0 + ln.y1) / 2.0
+    for y0, y1 in intervals:
+        if y0 - tol <= yc <= y1 + tol:
+            return True
+    return False
+
+
+def _page_bands(
+    page_lines: list[Line], intervals: list[tuple[float, float]],
+    page_height: float,
+) -> list[tuple[str, list[Line]]]:
+    """Partition the page, top→bottom, into alternating ``("body", lines)`` /
+    ``("lane", lines)`` bands by y-position. A full-width interval is a *lane*;
+    the gaps are *body* bands. Each band gets the lines whose top (``y0``) falls
+    in its y-range; the final band is open-ended so a stray line beyond the page
+    height still lands somewhere."""
+    boundaries: list[tuple[str, float, float]] = []
+    prev = 0.0
+    for y0, y1 in intervals:
+        if y0 > prev:
+            boundaries.append(("body", prev, y0))
+        boundaries.append(("lane", y0, y1))
+        prev = max(prev, y1)
+    if (page_height or 0.0) > prev:
+        boundaries.append(("body", prev, page_height if page_height > 0 else float("inf")))
+
+    bands: list[tuple[str, list[Line]]] = []
+    for i, (kind, ys, ye) in enumerate(boundaries):
+        end = float("inf") if i == len(boundaries) - 1 else ye
+        bands.append((kind, [ln for ln in page_lines if ys <= ln.y0 < end]))
+    return bands
+
+
+def _read_columns(page_lines: list[Line], slots: list[tuple[float, float]]) -> list[Block]:
+    """Read body lines column-by-column: assign each to a column by its x-center,
+    then read the columns left→right, each top→bottom. Shared by the plain
+    whole-page path and by the body bands of a page with full-width lanes."""
+    by_col: dict[int, list[Line]] = {}
+    for ln in page_lines:
+        by_col.setdefault(_column_index(ln.center_x, slots), []).append(ln)
+    out: list[Block] = []
+    for ci in sorted(by_col):
+        out.extend(_merge_into_blocks(by_col[ci]))
+    return out
+
+
+def _clean_body_slots(
+    page_lines: list[Line], intervals: list[tuple[float, float]],
+    page_width: float, page_height: float, modal_slots: Optional[list[tuple[float, float]]],
+) -> list[tuple[float, float]]:
+    """The column slots for a page that carries full-width lanes: detected from
+    the *clean body* (the lines outside every full-width interval) so a wide
+    table can't fill the gutter. A body-less page (a full-page element) keeps one
+    column; a body whose own gutter is undetectable inherits the document's
+    modal layout."""
+    body = [ln for ln in page_lines if not _line_in_intervals(ln, intervals)]
+    if not body:
+        return [(0.0, page_width)]  # the whole page is one lane
+    slots = _detect_columns(body, page_width, page_height)
+    if len(slots) <= 1 and modal_slots is not None:
+        slots = modal_slots
+    return slots
+
+
+def _slot_key(slots: list[tuple[float, float]], page_width: float) -> tuple:
+    """A coarse key for a slot layout (boundaries snapped to ~1% of the page) so
+    near-identical multi-column layouts across pages cluster to one mode."""
+    bin_w = max(1.0, page_width * 0.01)
+    return tuple(round(b / bin_w) for s in slots for b in s)
+
+
+def _modal_slots(
+    by_page: dict[int, list[Line]], page_geometry: list[tuple[float, float]],
+    page_count: int, element_bboxes: dict[int, list[BBox]],
+) -> Optional[list[tuple[float, float]]]:
+    """The document's *normal* multi-column slot layout, used as a fallback for a
+    table-dominant page whose own clean body is too small to detect a gutter.
+
+    It is the most common slot layout among the pages that carry **no** full-width
+    element (a wide table/figure hides the raw gutter, so those pages are skipped —
+    they are the unreliable ones, not the normal layout). It is applied *only when
+    the document is predominantly multi-column* — the multi-column pages must
+    outnumber the single-column ones — so a single-column paper (or one whose
+    references happen to sit in 3 columns) is left to its per-page result and a
+    wide table never drags a genuinely single-column page into false columns.
+    Returns ``None`` when no normal page confidently detects a gutter, or when the
+    layout is not a clear multi-column majority (a tie forces nothing)."""
+    col_counts: dict[int, int] = {}
+    key_counts: dict[tuple, int] = {}
+    reps: dict[tuple, list[tuple[float, float]]] = {}
+    for pno in range(page_count):
+        page_lines = by_page.get(pno, [])
+        if not page_lines:
+            continue
+        w, h = page_geometry[pno] if pno < len(page_geometry) else (0.0, 0.0)
+        if w <= 0:
+            continue
+        if _full_width_intervals(element_bboxes.get(pno, []), w):
+            continue  # a full-width page hides the raw gutter: skip it
+        slots = _detect_columns(page_lines, w, h)
+        ncol = len(slots)
+        col_counts[ncol] = col_counts.get(ncol, 0) + 1
+        if ncol > 1:
+            key = _slot_key(slots, w)
+            key_counts[key] = key_counts.get(key, 0) + 1
+            reps.setdefault(key, slots)
+    if not col_counts:
+        return None
+    modal_ncol = max(col_counts, key=col_counts.get)
+    if modal_ncol <= 1:
+        return None  # a single-column document: never force a gutter
+    if col_counts.get(1, 0) >= col_counts[modal_ncol]:
+        return None  # not a multi-column majority (a tie leaves it alone)
+    cand = [k for k in key_counts if len(reps[k]) == modal_ncol]
+    if not cand:
+        return None
+    return reps[max(cand, key=key_counts.get)]
+
+
+def _order_banded_page(
+    page_lines: list[Line], page_width: float, page_height: float,
+    page_bboxes: list[BBox], modal_slots: Optional[list[tuple[float, float]]],
+) -> list[Block]:
+    """Read one page that carries full-width element bboxes. The full-width
+    elements become single-column *lanes* (their lines in (y, x) order) placed at
+    their y-position; the body between lanes is read column-by-column using a
+    gutter detected from the clean body (with a modal fallback). When no element
+    is actually full-width the page is read exactly as the plain whole-page path."""
+    intervals = _full_width_intervals(page_bboxes, page_width)
+    if not intervals:
+        return _read_columns(page_lines, _detect_columns(page_lines, page_width, page_height))
+    slots = _clean_body_slots(page_lines, intervals, page_width, page_height, modal_slots)
+    out: list[Block] = []
+    for kind, band_lines in _page_bands(page_lines, intervals, page_height):
+        if kind == "lane":
+            lane = sorted(band_lines, key=lambda ln: (ln.y0, ln.x0))
+            out.extend(_merge_into_blocks(lane))
+        else:
+            out.extend(_read_columns(band_lines, slots))
+    return out
+
+
 def order_lines(
     lines: list[Line],
     page_geometry: list[tuple[float, float]],
     page_count: int,
+    element_bboxes: Optional[dict[int, list[BBox]]] = None,
 ) -> list[Block]:
     """Return text :class:`Block` objects in reading order across all pages.
 
     ``page_geometry`` is a list of ``(width, height)`` per page (from
     :meth:`PdfSource.page_widths_heights`).
+
+    ``element_bboxes`` (optional) maps a page number to the list of that page's
+    full-width element bboxes (tables / figures, from M2). When supplied, a
+    full-width element is read as a single-column *lane* and the body around it
+    keeps its multi-column reading order (M1.6). When omitted, every page is read
+    with the plain whole-page detector, so the behaviour is unchanged for callers
+    that do not pass bboxes (and for pages that carry no full-width element).
     """
     lines = lines or []  # a missing/None line list yields no blocks, never a crash
     by_page: dict[int, list[Line]] = {}
     for ln in lines:
         by_page.setdefault(ln.page, []).append(ln)
+    element_bboxes = element_bboxes or {}
+
+    # The document's modal multi-column layout, a fallback for table-dominant
+    # pages whose own clean body is too small to detect a gutter.
+    modal_slots = _modal_slots(by_page, page_geometry, page_count, element_bboxes)
 
     ordered: list[Block] = []
     for pno in range(page_count):
@@ -268,6 +479,13 @@ def order_lines(
         if not page_lines:
             continue
         w, h = page_geometry[pno] if pno < len(page_geometry) else (0.0, 0.0)
+        page_bboxes = element_bboxes.get(pno, [])
+        if page_bboxes:
+            ordered.extend(
+                _order_banded_page(page_lines, w, h, page_bboxes, modal_slots)
+            )
+            continue
+        # No full-width element on this page: the plain whole-page reading.
         slots = _detect_columns(page_lines, w, h)
         # Assign each line to a column.
         by_col: dict[int, list[Line]] = {}

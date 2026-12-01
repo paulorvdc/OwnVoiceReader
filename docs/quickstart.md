@@ -12,7 +12,7 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.2.5` — the initial build plan (M0–M6) is complete** (shipped in
+> **This is `v0.3.0` — the initial build plan (M0–M6) is complete** (shipped in
 > **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
 > **desktop install in general** — how the native window fails safely when it can't
 > open, on every OS. Both finishing milestones — **M5** (the low-vision-first UI revamp)
@@ -56,6 +56,20 @@ and the callouts are already RTD-ready.
 > `GenericName:` with a colon instead of `GenericName=`, so the entry was invalid and
 > skipped — fixed, with `postinst`/`postrm` refreshing the caches so the entry + icon
 > register on install).
+>
+> **`v0.3.0` — reading order + section structure, hardened (a key-aspect fix, no
+> feature broken, so a minor bump):** a **full-width table or figure no longer
+> collapses a 2-column page to one column** — it reads as a single spanning lane and
+> the body around it keeps its left-then-right order (so the body below a wide table
+> is no longer *interleaved*); the false **"abstract" / "references"** section breaks
+> are gone (a table cell like *"Abstract of not all…"* or a body sentence like
+> *"references citation contexts…"* no longer opens a section — landmarks are
+> recognized by **heading shape + position + singleton**, so each paper gets its **one
+> real Abstract and one real References**), and it is **font-cue-free** (works on
+> OCR'd scans too). To report a reading-order or section bug there is deliberately
+> **no `--dump-order` flag** — run with **`-vv`** and file the log at
+> <https://github.com/paulorvdc/OwnVoiceReader/issues> (see *"Reporting a
+> reading-order or section bug"* in the README).
 >
 > **Two ways to install — pick one:**
 >
@@ -426,6 +440,28 @@ that extra or sample is absent, so a bare `pytest` always runs green.
 | Headless `--playback system` is silent | No `aplay`/ALSA device on this machine; audio degrades gracefully (nothing crashes). |
 | Port `6767` is busy | The server auto-falls-back to a free port; pin another with `--port N` (or `--port 0` for a random one). |
 | `espeak-ng` wanted instead of Piper | Set `OWNVOICEREADER_ESPEAK_BIN` to a working espeak-ng binary; the engine auto-selects it if a binary ever appears. |
+
+### Reporting a reading-order or section bug
+
+If a paper reads **out of order** (a 2-column page whose columns come out
+interleaved after a wide table), or a **section is missed / over-reported**
+("Abstract" / "References" headings that are really table cells or body
+sentences), tell us — there is no `--dump-order` flag (the fix is
+heuristics-only), so the **`-vv` log** is what pins down the regression:
+
+```bash
+ownvoicereader path/to/paper.pdf -vv 2> reading.log   # headless
+# or start the server with `ownvoicereader --vv` and upload the PDF in the UI
+```
+
+Then open an issue at
+<https://github.com/paulorvdc/OwnVoiceReader/issues> with the PDF (or a
+transcript of the offending passage — the page + printed page number + the
+surrounding lines), the version (`ownvoicereader --version`), your OS, and the
+`-vv` log (or the relevant slice of it). The log shows the columns the gutter
+detector found and the sections it opened, which is what tells us *why* it went
+wrong. The full write-up is in [`../README.md` → "Reporting a
+reading-order or section bug"](../README.md#reporting-a-reading-order-or-section-bug).
 
 ---
 

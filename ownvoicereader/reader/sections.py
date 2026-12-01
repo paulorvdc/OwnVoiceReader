@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from ..model import Block
+from .references import caption_target
 
 # Section "kinds" — the landmarks the reader can navigate to / announce.
 # Front matter (identity + abstract) first, then body sections, then back matter.
@@ -73,6 +74,76 @@ def _is_numbered_label(label: str) -> bool:
     """True if ``label`` is a numbered section/subsection (``"1 …"``, ``"3.2 …"``,
     ``"Appendix A …"``) — the shape that unambiguously marks the body."""
     return bool(_NUMBERED_RE.match(label.strip()))
+
+
+# --------------------------------------------------------------------------- #
+# Front/back-matter landmarks by *heading shape* (M1.6)
+#
+# "Abstract", "Keywords", "CCS Concepts", "References", "Acknowledgments" are
+# recognized as section openers only when they *open the block as a heading* —
+# they sit at the very start, are followed by a separator (a space, ``.`` /
+# ``:`` / an em-/en-dash, or the end of the block) and then a Capitalized word or
+# the end. A lowercase continuation ("Abstract of not all…", "references citation
+# contexts…") is a *table cell or a body sentence*, not a heading, so it must not
+# open a section. The keyword match is case-insensitive; the continuation check is
+# on the *original* text so "Abstract—Events" / "REFERENCES In general" count while
+# "Abstract of not all" does not.
+#
+# The check is deliberately font-cue-free, so it also holds on OCR'd scans whose
+# lines carry no font metadata.
+# --------------------------------------------------------------------------- #
+# One regex per landmark keyword, anchored at the start of the (lower-cased) text.
+_KIND_RX = {
+    "abstract": re.compile(r"^abstracts?"),
+    "keywords": re.compile(r"^keywords?"),
+    "ccs": re.compile(r"^ccs"),
+    "references": re.compile(r"^(?:references?|bibliography)"),
+    "acknowledgments": re.compile(r"^acknowledgments?"),
+}
+# A separator that, right after the keyword, marks a *labeled* heading
+# ("Keywords: a, b", "Abstract: this"): space, the common terminators, and the
+# em-/en-dashes a title-case caption uses.
+_HEADING_SEP = " .:\t\u2014\u2013-"
+
+
+def _front_back_opener(text: str) -> Optional[str]:
+    """Return the front/back-matter *kind* if ``text`` opens a block as such a
+    heading, else ``None``. See the note above: the keyword must sit at the start
+    and be followed by a separator and a Capitalized word or the end — a lowercase
+    continuation (a table cell / a body sentence) is *not* a heading."""
+    t = text.strip()
+    low = t.lower()
+    for kind, rx in _KIND_RX.items():
+        m = rx.match(low)
+        if not m:
+            continue
+        rest = t[m.end():].lstrip()  # strip leading whitespace after the keyword
+        if not rest:
+            return kind  # a bare "Abstract" / "References" / "Keywords"
+        first = rest[0]
+        if first in _HEADING_SEP:
+            return kind  # "Keywords: …", "Abstract: …", "Abstract—…": a labeled heading
+        # A bare letter continuation: a Capital opens the next heading word
+        # ("Abstract—Events" — the dash was already stripped by lstrip's not
+        # applying to letters, so a Capital here means a real next word); a
+        # lowercase letter is a cell/sentence continuation ("Abstract of…").
+        if first.isalpha():
+            return kind if first.isupper() else None
+        return kind  # a non-letter, non-separator (e.g. a digit) still reads as a heading
+    return None
+
+
+def _is_caption_or_cell(block: Block, text: str) -> bool:
+    """True if ``block`` is a figure/table *caption* or a *grid cell* — neither
+    opens a section. A grid cell is joined with `` | `` by the table extractor;
+    a caption opens with a "Figure N" / "Table N" label (see
+    :func:`ownvoicereader.reader.references.caption_target`)."""
+    if " | " in text:
+        return True
+    try:
+        return caption_target(block) is not None
+    except Exception:  # pragma: no cover - a malformed caption must never abort
+        return False
 # Known un-numbered section names (start-of-line).
 _NAMED_SECTIONS = (
     "introduction",
@@ -161,10 +232,16 @@ def _heading_kind(block: Block, text: str, body_fs: float,
     prominent = body_fs > 0 and block.font_size >= body_fs * _PROMINENT_MULT
     standout = block.is_bold or prominent
 
-    # Back-matter / front-matter landmarks by keyword (unambiguous).
-    if low.startswith("acknowledg"):
+    # Back-matter / front-matter landmarks by *heading shape* (M1.6): so a body
+    # sentence "references citation contexts…" is not mistaken for the References
+    # heading. The full position + singleton handling lives in
+    # :func:`detect_sections`; here we only decide "is this a references /
+    # acknowledgments heading shape" — which also keeps ``is_heading`` /
+    # ``_is_running_header`` shape-aware.
+    opener = _front_back_opener(text)
+    if opener == "acknowledgments":
         return KIND_ACKS, "Acknowledgments"
-    if low.startswith("reference") or low.startswith("bibliography"):
+    if opener == "references":
         return KIND_REFERENCES, "References"
 
     # Numbered subsection "3.2 Subtitle" / top-level "1 Introduction" / "Appendix A".
@@ -222,8 +299,11 @@ def detect_sections(blocks: list[Block]) -> list[Section]:
     at -1 for :func:`build_cues` to fill. Detection order:
 
       1. The first spoken block is the **title**.
-      2. A block starting "Abstract" / "Keywords" / "CCS Concepts" is its own
-         front-matter section.
+      2. A block that *opens as a* front-matter/back-matter heading — "Abstract",
+         "Keywords", "CCS Concepts", "References", "Acknowledgments" (by shape, not
+         mere prefix, so a table cell "Abstract of…" or a body sentence "references
+         citation contexts…" does not match; each is a singleton in its canonical
+         region: front matter / back matter) — is its own section.
       3. Page-0 blocks before the abstract (names, affiliations, e-mails) form the
          **authors** section.
       4. Everything else starts a new **section/subsection** only when it looks
@@ -234,10 +314,16 @@ def detect_sections(blocks: list[Block]) -> list[Section]:
         return []
 
     body_fs = _body_font_size(blocks)
+    n = len(blocks)
+    half = n / 2.0
     sections: list[Section] = []
     seen_abstract = False
     seen_numbered_section = False
     authors_started = False
+    # Front/back-matter kinds that have already opened — they are singletons, so a
+    # later echo (a "References:" table header, a duplicate "Abstract") is body
+    # prose, not a new section.
+    taken: set[str] = set()
 
     def new_section(i: int, kind: str, label: str) -> None:
         sec = Section(
@@ -251,23 +337,51 @@ def detect_sections(blocks: list[Block]) -> list[Section]:
 
     for i, block in enumerate(blocks):
         text = block.text.strip()
-        low = text.lower().strip()
 
         if i == 0:
             # The first spoken block is the title (largest font, top of p0).
             new_section(i, KIND_TITLE, text)
             continue
 
-        # Front-matter landmarks by keyword.
-        if low.startswith("abstract"):
-            new_section(i, KIND_ABSTRACT, "Abstract")
-            seen_abstract = True
+        # A figure/table caption or a grid cell never opens a section.
+        if _is_caption_or_cell(block, text):
             continue
-        if low.startswith("keywords"):
-            new_section(i, KIND_KEYWORDS, "Keywords")
-            continue
-        if low.startswith("ccs concept") or low.startswith("ccs "):
-            new_section(i, KIND_CCS, "CCS Concepts")
+
+        # Front/back-matter landmark, recognized by *heading shape* + canonical
+        # position + singleton, so a table cell ("Abstract of not all…") or a body
+        # sentence ("references citation contexts…") does NOT open a section. The
+        # keyword opens the block as a heading: it sits at the start, is followed
+        # by a separator and a Capitalized word or the end (see
+        # :func:`_front_back_opener`).
+        opener = _front_back_opener(text)
+        if opener is not None:
+            # ``abstract`` lives in the front matter (first half, or page 0);
+            # ``references`` in the back matter (second half). ``keywords`` / ``ccs``
+            # / ``acknowledgments`` have no region but are still singletons.
+            if opener == "abstract" and "abstract" not in taken and (i < half or block.page == 0):
+                new_section(i, KIND_ABSTRACT, "Abstract")
+                seen_abstract = True
+                taken.add("abstract")
+                continue
+            if opener == "keywords" and "keywords" not in taken:
+                new_section(i, KIND_KEYWORDS, "Keywords")
+                taken.add("keywords")
+                continue
+            if opener == "ccs" and "ccs" not in taken:
+                new_section(i, KIND_CCS, "CCS Concepts")
+                taken.add("ccs")
+                continue
+            if opener == "references" and "references" not in taken and i >= half:
+                new_section(i, KIND_REFERENCES, "References")
+                taken.add("references")
+                continue
+            if opener == "acknowledgments" and "acknowledgments" not in taken:
+                new_section(i, KIND_ACKS, "Acknowledgments")
+                taken.add("acknowledgments")
+                continue
+            # The shape matched but a guard rejected it (a wrong-region echo or a
+            # duplicate): it is body prose, so skip it here rather than let the
+            # body-heading path below re-accept it.
             continue
 
         # A *body* heading ends the front matter (and starts a body section) even

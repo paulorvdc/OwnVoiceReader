@@ -7,6 +7,8 @@ test that generates a real 2-column PDF with PyMuPDF.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pymupdf
 
 from ownvoicereader.ingest.reading_order import (
@@ -22,6 +24,10 @@ from ownvoicereader.reader.orchestrator import (
     _split_into_chunks,
     _MAX_CHUNK_CHARS,
 )
+
+# The real sample PDFs (used by the integration regression test below; the test
+# skips cleanly when a sample is absent).
+_PDF_DIR = Path(__file__).resolve().parent.parent / "test_pdfs"
 
 
 # --------------------------------------------------------------------------- #
@@ -69,6 +75,125 @@ def test_full_width_line_does_not_open_a_false_gutter():
     # The full-width line is excluded from the projection, so the body gutter
     # is still found => 2 columns.
     assert len(slots) == 2, slots
+
+
+# --------------------------------------------------------------------------- #
+# Full-width spans (M1.6): a table/figure read as a single-column *lane*, with
+# the body around it keeping its multi-column order.
+# --------------------------------------------------------------------------- #
+def test_full_width_table_lanes_and_body_keeps_two_columns():
+    """The M1.6 regression for the reported bug: a full-width table at the top of
+    a 2-column page must be read as a single spanning lane (its rows in y, x
+    order), and the body *below* it must read left-column-before-right-column —
+    not with the two columns interleaved (the old 1-column collapse)."""
+    W, H = 612.0, 792.0
+    lines = [
+        # the full-width table (a few rows), x spanning the page
+        L(0, "Table 1 Overview of the methods used", 50, 100, 562, 111),
+        L(0, "Method  Result  Setting", 50, 120, 562, 131),
+        L(0, "Alpha   0.81   default", 50, 140, 562, 151),
+        # body below the table, two columns (left x~50..250, right x~320..520)
+        L(0, "left body line one here", 50, 250, 250, 261),
+        L(0, "left body line two here", 50, 270, 250, 281),
+        L(0, "right body line one here", 320, 250, 520, 261),
+        L(0, "right body line two here", 320, 270, 520, 281),
+    ]
+    bboxes = {0: [BBox(50, 100, 562, 151)]}  # the full-width table
+    blocks = order_lines(lines, page_geometry=[(W, H)], page_count=1,
+                         element_bboxes=bboxes)
+    text = " ".join(b.text for b in blocks)
+    # The table lane is read first (top of the page), row by row, left→right.
+    assert (text.index("Table 1") < text.index("Method  Result")
+            < text.index("Alpha   0.81")), text
+    # The body reads the whole left column before the whole right column.
+    assert (text.index("left body line one") < text.index("left body line two")
+            < text.index("right body line one") < text.index("right body line two")), text
+
+
+def test_full_width_element_is_one_spanning_lane():
+    """A full-width element's lines form one single-column lane (ordered y, x),
+    not split across the two body columns."""
+    W, H = 612.0, 792.0
+    lines = [
+        # a full-width table row whose cells sit on *both* sides of the gutter
+        L(0, "col-A cell", 50, 120, 180, 131),
+        L(0, "gutter-side cell", 320, 120, 450, 131),
+        # a body column far below
+        L(0, "left column body line here", 50, 300, 250, 311),
+        L(0, "right column body line here", 320, 300, 520, 311),
+    ]
+    bboxes = {0: [BBox(50, 110, 450, 140)]}  # the full-width table's band
+    blocks = order_lines(lines, page_geometry=[(W, H)], page_count=1,
+                         element_bboxes=bboxes)
+    text = " ".join(b.text for b in blocks)
+    # Both cells of the row are read together (in the lane, left→right) before
+    # the body; the lane is a single column, so "col-A" precedes "gutter-side".
+    assert text.index("col-A cell") < text.index("gutter-side cell")
+    assert text.index("gutter-side cell") < text.index("left column body")
+    # and the body still separates its two columns.
+    assert (text.index("left column body") < text.index("right column body")), text
+
+
+def test_no_bboxes_preserves_plain_reading_order():
+    """Without element_bboxes the page is read by the plain whole-page detector,
+    so a caller that does not pass bboxes gets the unchanged behaviour."""
+    W, H = 612.0, 792.0
+    lines = []
+    for y in (100, 120, 140):
+        lines.append(L(0, "left body line here", 50, y, 250, y + 11))
+        lines.append(L(0, "right body line here", 320, y, 520, y + 11))
+    with_plain = order_lines(lines, page_geometry=[(W, H)], page_count=1)
+    with_empty = order_lines(lines, page_geometry=[(W, H)], page_count=1,
+                             element_bboxes={})
+    assert [b.text for b in with_plain] == [b.text for b in with_empty]
+    # and left column precedes the right column.
+    text = " ".join(b.text for b in with_plain)
+    assert text.index("left body line here") < text.index("right body line here"), text
+
+
+# --------------------------------------------------------------------------- #
+# Regression: the reported bug on the real 2-column_springer.pdf (M1.6).
+# A full-width Table 7 used to collapse the page to one column so the body
+# below read the two columns interleaved, and "Abstract"/"References" cells
+# spawned dozens of false sections. Uses the real sample; skips if absent.
+# --------------------------------------------------------------------------- #
+def test_springer_table7_body_reads_left_before_right():
+    import pytest
+    from ownvoicereader.ingest import open_pdf, build_document
+    from ownvoicereader.model import BlockKind
+
+    springer = _PDF_DIR / "2-column_springer.pdf"
+    if not springer.exists():
+        pytest.skip("sample 2-column_springer.pdf not present")
+
+    doc = open_pdf(springer)
+    build_document(doc, ocr_enabled=False)
+    # Table 7 is on 0-indexed page 19 (printed p.394). Its body must read the
+    # whole left column before the whole right column — the old 1-column collapse
+    # interleaved the two columns (left, right, left, right …).
+    p19 = [b for b in doc.blocks if b.kind is BlockKind.TEXT and b.page == 19]
+    assert p19, "expected text blocks on page 19"
+    W = 595.28  # springer page width (pt)
+    # Body blocks *below* the full-width table (y > 200) that are one-column wide:
+    # a full-width table row spans the page and is read as its own lane, so the
+    # width test excludes it here and leaves just the two body columns.
+    body = [b for b in p19
+            if b.bbox and b.bbox.y0 > 200 and (b.bbox.x1 - b.bbox.x0) < W * 0.6]
+    left = [i for i, b in enumerate(body) if b.bbox.x0 < W / 2]
+    right = [i for i, b in enumerate(body) if b.bbox.x0 >= W / 2]
+    assert left and right, f"need both columns below the table: {[b.text[:30] for b in body]}"
+    # No interleaving: every left-column block precedes every right-column block
+    # in reading order (the columns are read separately).
+    assert max(left) < min(right), (
+        f"columns interleaved: left idx {left} right idx {right}")
+    # The full document has exactly one Abstract and one References section (the
+    # old code spawned ~17 abstract + ~14 references false sections).
+    from ownvoicereader.reader.orchestrator import _build
+    _, secs = _build(doc)
+    from collections import Counter
+    kinds = Counter(s.kind for s in secs)
+    assert kinds.get("abstract", 0) == 1, dict(kinds)
+    assert kinds.get("references", 0) == 1, dict(kinds)
 
 
 # --------------------------------------------------------------------------- #

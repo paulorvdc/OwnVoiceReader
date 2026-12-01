@@ -194,6 +194,38 @@ def add_figure_table_blocks(doc: ReadingDocument, source=None,
     return len(added)
 
 
+def extract_figure_table(doc: ReadingDocument, source=None,
+                         skip_pages: Optional[set[int]] = None) -> tuple[list[Block], dict[int, list[BBox]]]:
+    """Extract the page's TABLE/FIGURE blocks *and* their per-page bboxes in a
+    single ``find_tables`` pass.
+
+    Returns ``(blocks, element_bboxes)``: ``blocks`` is the figure/table block
+    list (the same blocks :func:`add_figure_table_blocks` would append) and
+    ``element_bboxes`` maps each page to the bboxes of its elements — the
+    *full-width* ones (a table/figure spanning the page) feed the reading-order
+    lane detector (M1.6) so a wide table no longer collapses the page's column
+    structure. This is the single pass :func:`build_document` uses so the slow
+    table detection runs once (not again for the blocks).
+    """
+    owns = source is None
+    if owns:
+        from .pdf_source import PdfSource
+        source = PdfSource.from_path(doc.source_path)
+
+    try:
+        blocks = (extract_tables(doc, source, skip=skip_pages)
+                  + extract_figures(doc, source, skip=skip_pages))
+    finally:
+        if owns:
+            source.close()
+
+    element_bboxes: dict[int, list[BBox]] = {}
+    for b in blocks:
+        if b.bbox is not None:
+            element_bboxes.setdefault(b.page, []).append(b.bbox)
+    return blocks, element_bboxes
+
+
 def render_region(source, page: int, bbox, dpi: int = _FIGURE_DPI) -> Optional[bytes]:
     """Rasterise the page-space region ``bbox`` on ``page`` to PNG bytes.
 
