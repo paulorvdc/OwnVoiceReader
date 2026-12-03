@@ -16,8 +16,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-import pymupdf  # PyMuPDF; `fitz` is a deprecated alias.
-
 from ..model import BlockSource, ReadingDocument
 
 log = logging.getLogger("ownvoicereader.ingest.text")

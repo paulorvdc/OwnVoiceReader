@@ -49,9 +49,9 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from ..model import ReadingEvent, ReadingEventType
+from ..model import ReadingEvent
 from ..reader.orchestrator import Orchestrator
-from .api import get_tts_engine, get_llm_client
+from .api import get_llm_client, get_tts_engine
 
 log = logging.getLogger("ownvoicereader.stream")
 
@@ -110,8 +110,7 @@ def build_stream_router(state) -> APIRouter:
         try:
             # Handshake: what document / voice / vision / how many cues we have.
             orch = _make_orchestrator(state)
-            tts = get_tts_engine(state)
-            from .api import _voice_info, _vision_info
+            from .api import _vision_info, _voice_info
 
             # The vision badge is *probed* (a fresh reachability check, run in a
             # thread so the event loop never blocks on a slow/absent Ollama); the
@@ -248,7 +247,7 @@ def build_stream_router(state) -> APIRouter:
             log.exception("ws loop error")
             try:
                 await websocket.send_json({"type": "error", "text": "stream error"})
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
 
     return router
@@ -260,6 +259,6 @@ def _parse(data: str):
 
     try:
         return json.loads(data)
-    except Exception:
+    except Exception:  # noqa: BLE001
         log.debug("could not parse ws frame: %r", data[:120])
         return None

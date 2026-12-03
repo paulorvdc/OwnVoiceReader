@@ -12,17 +12,17 @@ from pathlib import Path
 import pymupdf
 
 from ownvoicereader.ingest.reading_order import (
-    order_lines,
     _detect_columns,
     _is_stray,
+    order_lines,
 )
 from ownvoicereader.ingest.text_extractor import Line, flag_sparse_pages
-from ownvoicereader.model import Block, BBox, ReadingDocument, BlockKind
+from ownvoicereader.model import BBox, Block, BlockKind, ReadingDocument
 from ownvoicereader.reader.orchestrator import (
-    build_cues,
+    _MAX_CHUNK_CHARS,
     _is_page_number_or_stray,
     _split_into_chunks,
-    _MAX_CHUNK_CHARS,
+    build_cues,
 )
 
 # The real sample PDFs (used by the integration regression test below; the test
@@ -159,8 +159,8 @@ def test_no_bboxes_preserves_plain_reading_order():
 # --------------------------------------------------------------------------- #
 def test_springer_table7_body_reads_left_before_right():
     import pytest
-    from ownvoicereader.ingest import open_pdf, build_document
-    from ownvoicereader.model import BlockKind
+
+    from ownvoicereader.ingest import build_document, open_pdf
 
     springer = _PDF_DIR / "2-column_springer.pdf"
     if not springer.exists():
@@ -211,9 +211,11 @@ def test_acl_body_sections_detected():
     """The reported ACL case: without the fix the whole body collapses into one
     "abstract" section; with it the 5 numbered body sections are detected and
     abstract / references stay singletons."""
-    import pytest
     from collections import Counter
-    from ownvoicereader.ingest import open_pdf, build_document
+
+    import pytest
+
+    from ownvoicereader.ingest import build_document, open_pdf
     from ownvoicereader.reader.orchestrator import _build
 
     acl = _PDF_DIR / "2-column_acl.pdf"
@@ -239,9 +241,11 @@ def test_sbc_dotted_sections_detected():
     """SBC's numbered headings use a dot separator ("1. Introduction"); the fix
     heals this template the same way — 5 body sections, abstract / references
     singletons."""
-    import pytest
     from collections import Counter
-    from ownvoicereader.ingest import open_pdf, build_document
+
+    import pytest
+
+    from ownvoicereader.ingest import build_document, open_pdf
     from ownvoicereader.reader.orchestrator import _build
 
     sbc = _PDF_DIR / "1-column_sbc.pdf"
@@ -264,9 +268,11 @@ def test_acm_and_1col_springer_no_regression():
     """The fix must not regress the templates that already worked: ACM and
     1-col Springer keep their real numbered body sections and abstract /
     references stay singletons (no author-name false sections)."""
-    import pytest
     from collections import Counter
-    from ownvoicereader.ingest import open_pdf, build_document
+
+    import pytest
+
+    from ownvoicereader.ingest import build_document, open_pdf
     from ownvoicereader.reader.orchestrator import _build
 
     cases = [
@@ -298,9 +304,11 @@ def test_springer_2col_real_sections_present():
     positives) and the fix exposes numbered *list* items; we do NOT assert an
     exact total, but the 7 REAL numbered sections must be present and abstract /
     references must stay singletons."""
-    import pytest
     from collections import Counter
-    from ownvoicereader.ingest import open_pdf, build_document
+
+    import pytest
+
+    from ownvoicereader.ingest import build_document, open_pdf
     from ownvoicereader.reader.orchestrator import _build
 
     springer = _PDF_DIR / "2-column_springer.pdf"
@@ -406,9 +414,9 @@ def test_build_cues_drops_page_numbers_and_dups():
 def test_generated_two_column_pdf_orders_columns():
     """End-to-end: a real 2-column PDF reads left column before right."""
     import tempfile
-    from ownvoicereader.ingest import open_pdf, build_document
 
-    tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
+    from ownvoicereader.ingest import build_document, open_pdf
+
     doc = pymupdf.open()
     page = doc.new_page(width=612, height=792)
     # Left column (x 50..250), then right column (x 320..520).
@@ -416,10 +424,13 @@ def test_generated_two_column_pdf_orders_columns():
     page.insert_text((50, 180), "LEFTCOL-B second line", fontsize=12)
     page.insert_text((320, 150), "RIGHTCOL-A first line", fontsize=12)
     page.insert_text((320, 180), "RIGHTCOL-B second line", fontsize=12)
-    doc.save(tmp.name)
+
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+        tmp_name = tmp.name
+    doc.save(tmp_name)
     doc.close()
 
-    rd = open_pdf(tmp.name)
+    rd = open_pdf(tmp_name)
     build_document(rd)
     text = " ".join(b.text for b in rd.blocks)
     # Both columns present, and left column reads before right column.

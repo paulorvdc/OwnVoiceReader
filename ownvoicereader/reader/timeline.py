@@ -42,9 +42,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
-from ..model import BBox, Block, BlockKind, ReadingEventType
+from ..model import BBox, Block, BlockKind
 from ..reader.references import FigureTableEntry, ReferenceIndex, find_mentions
 
 # `Cue` lives in orchestrator; orchestrator imports *this* module, so importing
@@ -72,7 +72,7 @@ class ExplainItem:
     caption: str = ""                # the caption text (sans the leading label)
     context: str = ""                # fallback snippet when there is no caption
     page: int = 0                   # the figure/table's page (for the highlight)
-    bbox: Optional[BBox] = None
+    bbox: BBox | None = None
     vision: str = ""                # M2.5: the vision LLM's spoken description
     text: str = ""                  # the composed, spoken explanation
 
@@ -253,7 +253,7 @@ def build_explain_schedule(
         if first == cue.index:
             block_order.append((cue.block_id, cue.index))
 
-    def first_cue_with(target: str, start: int, end: int) -> Optional[int]:
+    def first_cue_with(target: str, start: int, end: int) -> int | None:
         for cue in cues[start:end]:
             if any(ref.target == target for ref in find_mentions(cue.text)):
                 return cue.index

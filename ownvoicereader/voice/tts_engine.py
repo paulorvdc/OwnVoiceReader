@@ -30,9 +30,7 @@ import subprocess
 import sys
 import tempfile
 from abc import ABC, abstractmethod
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional
 
 from .styles import Style, get_style
 
@@ -95,14 +93,14 @@ class TtsEngine(ABC):
         """True if this engine can synthesize right now."""
 
     @abstractmethod
-    def _synthesize_sync(self, text: str, style: Style, voice: Optional[str]) -> bytes:
+    def _synthesize_sync(self, text: str, style: Style, voice: str | None) -> bytes:
         """Blocking synthesis → WAV bytes. Runs in an executor."""
 
     def list_voices(self) -> list[str]:
         return []
 
-    async def synthesize(self, text: str, style: Optional[Style] = None,
-                         voice: Optional[str] = None) -> bytes:
+    async def synthesize(self, text: str, style: Style | None = None,
+                         voice: str | None = None) -> bytes:
         """Synthesize ``text`` (in a thread) and return WAV bytes."""
         style = get_style(style.name if isinstance(style, Style) else style)
         loop = __import__("asyncio").get_running_loop()
@@ -119,7 +117,7 @@ class PiperEngine(TtsEngine):
 
     name = "piper"
 
-    def __init__(self, binary: str, voice_dir: Path, voice: Optional[str] = None,
+    def __init__(self, binary: str, voice_dir: Path, voice: str | None = None,
                  self_mode: bool = False):
         self.binary = binary
         self.voice_dir = Path(voice_dir)
@@ -135,7 +133,7 @@ class PiperEngine(TtsEngine):
         return bool(shutil.which(self.binary) or _bin_exists(self.binary)) \
             and bool(self._model_path())
 
-    def _model_path(self) -> Optional[Path]:
+    def _model_path(self) -> Path | None:
         """Find the .onnx model file for the current voice in the voice dir."""
         if not self.voice_dir.is_dir():
             return None
@@ -148,7 +146,7 @@ class PiperEngine(TtsEngine):
         any_onnx = sorted(self.voice_dir.glob("*.onnx"))
         return any_onnx[0] if any_onnx else None
 
-    def _read_sample_rate(self) -> Optional[int]:
+    def _read_sample_rate(self) -> int | None:
         model = self._model_path()
         if not model:
             return None
@@ -156,7 +154,7 @@ class PiperEngine(TtsEngine):
         try:
             data = json.loads(cfg.read_text())
             return int(data.get("sampling_rate") or 22050)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return None
 
     def list_voices(self) -> list[str]:
@@ -164,7 +162,7 @@ class PiperEngine(TtsEngine):
             return []
         return sorted(p.stem for p in self.voice_dir.glob("*.onnx"))
 
-    def _synthesize_sync(self, text: str, style: Style, voice: Optional[str]) -> bytes:
+    def _synthesize_sync(self, text: str, style: Style, voice: str | None) -> bytes:
         if not text.strip():
             return wrap_pcm16_le(b"", self.sample_rate)
         model = self._model_path()
@@ -198,7 +196,7 @@ class PiperEngine(TtsEngine):
             cmd += ["--sentence-silence", f"{style.sentence_silence}"]
         try:
             proc = subprocess.run(
-                cmd, input=text.encode("utf-8"), capture_output=True,
+                cmd, check=False, input=text.encode("utf-8"), capture_output=True,
                 timeout=120,
             )
             if proc.returncode != 0:
@@ -228,7 +226,7 @@ class EspeakEngine(TtsEngine):
     name = "espeak-ng"
     sample_rate = 22050
 
-    def __init__(self, binary: str, voice: Optional[str] = None):
+    def __init__(self, binary: str, voice: str | None = None):
         self.binary = binary
         self._voice = voice or "en"
 
@@ -236,7 +234,7 @@ class EspeakEngine(TtsEngine):
     def available(self) -> bool:
         return bool(shutil.which(self.binary) or _bin_exists(self.binary))
 
-    def _synthesize_sync(self, text: str, style: Style, voice: Optional[str]) -> bytes:
+    def _synthesize_sync(self, text: str, style: Style, voice: str | None) -> bytes:
         if not text.strip():
             return b""
         cmd = [self.binary, "-w"]
@@ -246,9 +244,9 @@ class EspeakEngine(TtsEngine):
             cmd += [str(out)]
             if style.length_scale:
                 # espeak speed: 170 wpm ~ normal; longer length_scale => slower.
-                speed = int(round(170 / max(0.5, style.length_scale)))
+                speed = round(170 / max(0.5, style.length_scale))
                 cmd += ["-s", str(speed)]
-            proc = subprocess.run(cmd, input=text.encode("utf-8"),
+            proc = subprocess.run(cmd, check=False, input=text.encode("utf-8"),
                                   capture_output=True, timeout=60)
             if proc.returncode != 0:
                 raise TtsUnavailable(
@@ -274,7 +272,7 @@ def _bin_exists(path: str) -> bool:
     return p.is_file() and os.access(p, os.X_OK)
 
 
-def locate_piper_binary() -> Optional[str]:
+def locate_piper_binary() -> str | None:
     """Find the ``piper`` TTS binary (env override, PATH, the env bin dir, or self).
 
     Resolution order:
@@ -325,9 +323,9 @@ def _bundled_voice_dir() -> Path:
     return Path(__file__).resolve().parent / "models"
 
 
-def ensure_default_voice(voice_dir: Optional[Path] = None,
+def ensure_default_voice(voice_dir: Path | None = None,
                         voice: str = DEFAULT_VOICE,
-                        bundled_dir: Optional[Path] = None) -> Optional[Path]:
+                        bundled_dir: Path | None = None) -> Path | None:
     """Copy the bundled default voice into the (writable) user voice dir, first run.
 
     Out-of-the-box voice: the app ships ``en_US-lessac-medium``; this copies it into
@@ -360,8 +358,8 @@ def ensure_default_voice(voice_dir: Optional[Path] = None,
     return onnx_dst
 
 
-def build_tts_engine(config=None, voice: Optional[str] = None,
-                     voice_dir: Optional[Path] = None) -> Optional[TtsEngine]:
+def build_tts_engine(config=None, voice: str | None = None,
+                     voice_dir: Path | None = None) -> TtsEngine | None:
     """Pick the best available local engine.
 
     Prefers Piper (a natural voice) when a model is present; falls back to

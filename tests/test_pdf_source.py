@@ -10,7 +10,7 @@ import pytest
 
 from ownvoicereader.ingest import open_pdf
 from ownvoicereader.ingest.pdf_source import PdfSource, _looks_like_pdf
-from ownvoicereader.model import ReadingDocument, DocumentMetadata
+from ownvoicereader.model import DocumentMetadata, ReadingDocument
 
 
 def _make_pdf(path, pages: int = 3) -> None:

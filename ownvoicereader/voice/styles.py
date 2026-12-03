@@ -9,8 +9,7 @@ that doesn't support a parameter simply ignores it. This keeps style switching
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -20,10 +19,10 @@ class Style:
     name: str
     description: str
     # Piper / general synthesis knobs (None => engine default).
-    length_scale: Optional[float] = None   # >1 slower, <1 faster
-    noise_scale: Optional[float] = None     # higher => more natural variation
-    sentence_silence: Optional[float] = None  # seconds of pause between sentences
-    volume: Optional[float] = None
+    length_scale: float | None = None   # >1 slower, <1 faster
+    noise_scale: float | None = None     # higher => more natural variation
+    sentence_silence: float | None = None  # seconds of pause between sentences
+    volume: float | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -63,7 +62,7 @@ STYLES: dict[str, Style] = {
 DEFAULT_STYLE = "academic-calm"
 
 
-def get_style(name: Optional[str]) -> Style:
+def get_style(name: str | None) -> Style:
     """Resolve a style by name, falling back to the default."""
     if name and name in STYLES:
         return STYLES[name]

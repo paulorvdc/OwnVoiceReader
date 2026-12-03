@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
 
 import pymupdf  # PyMuPDF; `fitz` is a deprecated alias, so import the real name.
+from typing_extensions import Self
 
 from ..model import DocumentMetadata, ReadingDocument
 
@@ -36,7 +36,7 @@ def _metadata_from_doc(doc) -> DocumentMetadata:
     info = {}
     try:
         info = doc.metadata or {}
-    except Exception:  # pragma: no cover - metadata can be unreadable on bad files
+    except Exception:  # pragma: no cover - metadata can be unreadable on bad files  # noqa: BLE001
         info = {}
 
     meta.raw = dict(info)
@@ -66,7 +66,7 @@ class PdfSource:
         self._owns_doc = doc is None
 
     @classmethod
-    def from_path(cls, path: str | Path) -> "PdfSource":
+    def from_path(cls, path: str | Path) -> PdfSource:
         p = Path(path).expanduser()
         if not p.exists():
             raise FileNotFoundError(f"PDF not found: {p}")
@@ -121,10 +121,10 @@ class PdfSource:
         if self._owns_doc:
             try:
                 self._doc.close()
-            except Exception:  # pragma: no cover
+            except Exception:  # pragma: no cover  # noqa: BLE001, S110
                 pass
 
-    def __enter__(self) -> "PdfSource":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc) -> None:

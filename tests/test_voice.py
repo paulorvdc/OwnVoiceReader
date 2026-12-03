@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 from ownvoicereader.voice import (
+    STYLES,
     build_tts_engine,
     ensure_default_voice,
     get_style,
     style_names,
-    STYLES,
 )
 from ownvoicereader.voice.tts_engine import wrap_pcm16_le
 
@@ -27,10 +27,10 @@ def test_wrap_pcm16_le_header():
     assert wav[36:40] == b"data"
     assert len(wav) == 44 + len(pcm)
     # It must parse as a valid WAV.
-    w = wave.open(io.BytesIO(wav))
-    assert w.getnchannels() == 1
-    assert w.getframerate() == 22050
-    assert w.getnframes() == 1000
+    with wave.open(io.BytesIO(wav)) as w:
+        assert w.getnchannels() == 1
+        assert w.getframerate() == 22050
+        assert w.getnframes() == 1000
 
 
 def test_styles_present():
@@ -71,8 +71,8 @@ def test_piper_uses_file_output_not_stdout(monkeypatch, tmp_path):
     must stay on the file path on every platform. Model-free + deterministic: subprocess.run
     is mocked, so this runs on every push with no build and no voice model."""
     import ownvoicereader.voice.tts_engine as mod
-    from ownvoicereader.voice.tts_engine import PiperEngine
     from ownvoicereader.voice.styles import get_style
+    from ownvoicereader.voice.tts_engine import PiperEngine
 
     # A resolvable model (so _model_path() succeeds) + a "binary" that exists. Its contents
     # don't matter — subprocess.run is mocked, so only the *command we build* is asserted.
@@ -90,7 +90,7 @@ def test_piper_uses_file_output_not_stdout(monkeypatch, tmp_path):
     captured = {}
     WAV = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 16 + b"data" + b"\x00" * 200
 
-    def fake_run(cmd, input=None, capture_output=False, timeout=None):
+    def fake_run(cmd, input=None, capture_output=False, timeout=None, **kwargs):
         """Emulate Piper writing a non-empty WAV to the --output-dir we were handed."""
         captured["cmd"] = cmd
         out_dir = cmd[cmd.index("--output-dir") + 1]

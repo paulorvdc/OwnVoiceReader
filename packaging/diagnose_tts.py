@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """packaging/diagnose_tts.py — a faithful probe of the app's REAL TTS path.
 
 This is the CI / local regression guard for the v0.2.5 Windows voice bug. The
@@ -57,7 +56,7 @@ TEXT = "Hello. This is the bundled Piper voice, reading a paper at a measured ac
 # smoke_tts.py lives next to this file; put its dir on the path so the import
 # resolves however this script is invoked (CI runs `python packaging/...`).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smoke_tts import _bundled_voice, _main_binary  # noqa: E402
+from smoke_tts import _bundled_voice, _main_binary
 
 
 def _find_binary() -> Path | None:
@@ -101,7 +100,7 @@ def _run_file(binary: Path, model: Path) -> int:
     """The GUARD: the app's real path (--output-dir). A non-empty WAV MUST appear."""
     cmd = _cmd(binary, model, "file")
     out_dir = cmd[cmd.index("--output-dir") + 1]
-    proc = subprocess.run(cmd, input=TEXT.encode("utf-8"), capture_output=True, timeout=180)
+    proc = subprocess.run(cmd, check=False, input=TEXT.encode("utf-8"), capture_output=True, timeout=180)
     if proc.returncode != 0:
         print(f"FAIL (file): Piper exited {proc.returncode}:\n"
               f"  {(proc.stderr or b'').decode(errors='replace')[-400:]}", file=sys.stderr)
@@ -122,7 +121,7 @@ def _run_pipe(binary: Path, model: Path) -> None:
     the bug itself, so this never fails the probe — it documents the contrast."""
     cmd = _cmd(binary, model, "pipe")
     try:
-        proc = subprocess.run(cmd, input=TEXT.encode("utf-8"), capture_output=True, timeout=60)
+        proc = subprocess.run(cmd, check=False, input=TEXT.encode("utf-8"), capture_output=True, timeout=60)
     except subprocess.TimeoutExpired:
         print("INFO (pipe): --output-raw timed out (expected on a frozen GUI exe).")
         return

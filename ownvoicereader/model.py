@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Optional
+from typing import Any
 
 
 # --------------------------------------------------------------------------- #
@@ -61,7 +61,7 @@ class BBox:
         return (self.x0, self.y0, self.x1, self.y1)
 
     @classmethod
-    def from_tuple(cls, t: tuple[float, float, float, float]) -> "BBox":
+    def from_tuple(cls, t: tuple[float, float, float, float]) -> BBox:
         return cls(t[0], t[1], t[2], t[3])
 
     def to_dict(self) -> dict[str, float]:
@@ -84,12 +84,12 @@ class Block:
     kind: BlockKind
     text: str
     page: int
-    bbox: Optional[BBox] = None
+    bbox: BBox | None = None
     source: BlockSource = BlockSource.TEXT
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
-    image: Optional[bytes] = None
-    caption: Optional[str] = None
-    table_grid: Optional[list[list[Any]]] = None
+    image: bytes | None = None
+    caption: str | None = None
+    table_grid: list[list[Any]] | None = None
     # M1.5: typographic cues for section detection (the section-aware navigation).
     # Propagated from the block's dominant line by reading_order:
     #   font_size = the *largest* span size in the block (a heading stands out
@@ -104,11 +104,11 @@ class Block:
         cls,
         text: str,
         page: int,
-        bbox: Optional[BBox] = None,
+        bbox: BBox | None = None,
         source: BlockSource = BlockSource.TEXT,
         font_size: float = 0.0,
         is_bold: bool = False,
-    ) -> "Block":
+    ) -> Block:
         return cls(kind=BlockKind.TEXT, text=text, page=page, bbox=bbox, source=source,
                    font_size=font_size, is_bold=is_bold)
 
@@ -117,10 +117,10 @@ class Block:
         cls,
         image: bytes,
         page: int,
-        bbox: Optional[BBox] = None,
-        caption: Optional[str] = None,
+        bbox: BBox | None = None,
+        caption: str | None = None,
         source: BlockSource = BlockSource.TEXT,
-    ) -> "Block":
+    ) -> Block:
         return cls(kind=BlockKind.FIGURE, text="", image=image, page=page, bbox=bbox,
                    caption=caption, source=source)
 
@@ -129,10 +129,10 @@ class Block:
         cls,
         table_grid: list[list[Any]],
         page: int,
-        bbox: Optional[BBox] = None,
-        caption: Optional[str] = None,
+        bbox: BBox | None = None,
+        caption: str | None = None,
         source: BlockSource = BlockSource.TEXT,
-    ) -> "Block":
+    ) -> Block:
         return cls(kind=BlockKind.TABLE, text="", image=None, page=page, bbox=bbox,
                    caption=caption, table_grid=table_grid, source=source)
 
@@ -187,8 +187,8 @@ class ReadingEvent:
 
     type: ReadingEventType
     text: str = ""
-    block_id: Optional[str] = None
-    page: Optional[int] = None
+    block_id: str | None = None
+    page: int | None = None
     meta: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

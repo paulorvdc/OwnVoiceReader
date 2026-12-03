@@ -25,11 +25,12 @@ read live for the fallback when no host is saved.
 
 from __future__ import annotations
 
+import argparse
 import logging
 import os
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 log = logging.getLogger("ownvoicereader.config")
 
@@ -122,7 +123,7 @@ class Config:
     """Resolved configuration. CLI flags take final precedence."""
 
     # --- document ------------------------------------------------------- #
-    pdf_path: Optional[str] = None
+    pdf_path: str | None = None
 
     # --- server (A13: 127.0.0.1 only, fixed default port, local-only) ---- #
     host: str = "127.0.0.1"
@@ -147,20 +148,20 @@ class Config:
     auto: bool = False                 # read start-to-finish without UI control
 
     # --- LLM / voice / style (M4 makes these live-switchable) ----------- #
-    llm_provider: Optional[str] = None   # the local Ollama server (via the `ollama` lib); default provider is "ollama"
-    llm_model: Optional[str] = None
+    llm_provider: str | None = None   # the local Ollama server (via the `ollama` lib); default provider is "ollama"
+    llm_model: str | None = None
     # M4: the local Ollama server endpoint (e.g. "http://localhost:11434"). When
     # set it points the vision client at a *different* server; unset means "use the
     # OLLAMA_HOST env var, else the library default." A host is an *endpoint*, not a
     # credential, so it is a durable setting the user saves (see PERSIST_FIELDS).
-    ollama_host: Optional[str] = None
-    voice: Optional[str] = None
-    style: Optional[str] = None        # academic-calm | quick-scan | narrative | lecture
+    ollama_host: str | None = None
+    voice: str | None = None
+    style: str | None = None        # academic-calm | quick-scan | narrative | lecture
 
     # --- resolution (M4 layering) -------------------------------------- #
     @classmethod
-    def from_env(cls, config_path: Optional[str | Path] = None, *,
-                 use_yaml: bool = True, use_env: bool = True) -> "Config":
+    def from_env(cls, config_path: str | Path | None = None, *,
+                 use_yaml: bool = True, use_env: bool = True) -> Config:
         """Build a Config, layering defaults -> config.yaml -> OWNVOICEREADER_*.
 
         ``config_path`` overrides the file to read (else ``$OWNVOICEREADER_CONFIG``
@@ -175,14 +176,13 @@ class Config:
         return cfg
 
     @classmethod
-    def from_yaml(cls, path: Optional[str | Path] = None) -> "Config":
+    def from_yaml(cls, path: str | Path | None = None) -> Config:
         """defaults -> config.yaml only (no env layer — the *saved* settings as a
         Config, used by tests and by the "what did I save?" read-back)."""
         return cls.from_env(path, use_yaml=True, use_env=False)
 
-    def override_from_args(self, args: "argparse.Namespace") -> "Config":
+    def override_from_args(self, args: argparse.Namespace) -> Config:
         """Apply CLI flags with final precedence. Returns self for chaining."""
-        import argparse  # noqa: F401 (kept for typing readers)
 
         a = vars(args)
         if a.get("pdf_path"):
@@ -229,12 +229,12 @@ class Config:
                 out[name] = val
         return out
 
-    def save(self, path: Optional[str | Path] = None) -> Path:
+    def save(self, path: str | Path | None = None) -> Path:
         """Write the persistent settings to ``path`` (else the default)."""
         return save_config(self, path)
 
     @classmethod
-    def load(cls, path: Optional[str | Path] = None) -> "Config":
+    def load(cls, path: str | Path | None = None) -> Config:
         """defaults -> config.yaml (no env) — the saved settings as a Config."""
         return cls.from_yaml(path)
 
@@ -242,7 +242,7 @@ class Config:
 # --------------------------------------------------------------------------- #
 # Layer application + read/write
 # --------------------------------------------------------------------------- #
-def _apply_env(cfg: "Config") -> None:
+def _apply_env(cfg: Config) -> None:
     """Apply the OWNVOICEREADER_* environment layer over a Config."""
     env = os.environ
     if v := env.get("OWNVOICEREADER_HOST"):
@@ -268,7 +268,7 @@ def _apply_env(cfg: "Config") -> None:
         cfg.style = v
 
 
-def apply_yaml(cfg: "Config", data: Any) -> None:
+def apply_yaml(cfg: Config, data: Any) -> None:
     """Apply a config-file mapping (from YAML) over a Config, coercing each known
     field and ignoring unknown / uncoercible ones (logged, never fatal)."""
     if not data:
@@ -284,7 +284,7 @@ def apply_yaml(cfg: "Config", data: Any) -> None:
         setattr(cfg, key, val)
 
 
-def read_config_yaml(path: Optional[str | Path] = None) -> dict:
+def read_config_yaml(path: str | Path | None = None) -> dict:
     """Read and parse the config file, returning a mapping (``{}`` if absent /
     unreadable / not a mapping). Never raises — a broken config must not stop the
     reader from starting."""
@@ -293,12 +293,12 @@ def read_config_yaml(path: Optional[str | Path] = None) -> dict:
         return {}
     try:
         import yaml
-    except Exception:  # pragma: no cover - PyYAML is a core dep
+    except Exception:  # pragma: no cover - PyYAML is a core dep  # noqa: BLE001
         log.warning("PyYAML not installed; ignoring %s", p)
         return {}
     try:
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except Exception as exc:  # pragma: no cover - defensive
+    except Exception as exc:  # pragma: no cover - defensive  # noqa: BLE001
         log.warning("could not read %s (%s); ignoring", p, exc)
         return {}
     if not isinstance(data, dict):
@@ -307,7 +307,7 @@ def read_config_yaml(path: Optional[str | Path] = None) -> dict:
     return data
 
 
-def save_config(cfg: "Config", path: Optional[str | Path] = None) -> Path:
+def save_config(cfg: Config, path: str | Path | None = None) -> Path:
     """Write a Config's persistent settings to ``path`` (else the default),
     creating parent dirs. The write is atomic (temp file + rename) so a crash mid-
     write can't leave a truncated config. Returns the path written."""

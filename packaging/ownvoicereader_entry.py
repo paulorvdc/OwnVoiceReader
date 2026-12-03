@@ -22,7 +22,7 @@ two modes, selected by a sentinel in ``argv``:
 
 import sys
 
-from ownvoicereader.cli import main, ensure_stdio
+from ownvoicereader.cli import ensure_stdio, main
 from ownvoicereader.voice.tts_engine import PIPER_SENTINEL
 
 

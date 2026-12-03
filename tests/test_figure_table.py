@@ -30,9 +30,8 @@ from ownvoicereader.ingest.figure_table import (
     extract_figures,
     extract_tables,
 )
-from ownvoicereader.model import BBox, BlockKind
 from ownvoicereader.ingest.pdf_source import PdfSource
-from ownvoicereader.model import ReadingDocument
+from ownvoicereader.model import BBox, BlockKind, ReadingDocument
 
 SAMPLES = [
     "1-column_springer.pdf",
@@ -107,7 +106,7 @@ class _NullSource:
 class _NullPage:
     def find_tables(self):
         class _R:
-            tables = []
+            tables = []  # noqa: RUF012
         return _R()
 
     def get_text(self, _mode):

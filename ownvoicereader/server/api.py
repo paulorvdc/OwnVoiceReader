@@ -14,13 +14,12 @@ import os
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 
 from ..config import default_config_path, provider_env
-from ..ingest import open_pdf, build_document
+from ..ingest import build_document, open_pdf
 
 log = logging.getLogger("ownvoicereader.api")
 # --------------------------------------------------------------------------- #
@@ -44,7 +43,7 @@ def load_document_by_path(state, path: str) -> None:
         # A fresh document invalidates any cached TTS voice binding.
         log.info("loaded document: %s (%d pages, %d blocks, %d OCR'd)",
                  doc.title, doc.page_count, len(doc.blocks), len(doc.ocr_pages))
-    except Exception as exc:  # surface a friendly message to the UI
+    except Exception as exc:  # surface a friendly message to the UI  # noqa: BLE001
         state.load_error = str(exc)
         state.document = None
         state.pdf_path = None
@@ -153,7 +152,7 @@ def _provider_names() -> list[str]:
     return sorted(provider_env().keys())
 
 
-def get_tts_engine(state) -> "Optional[object]":
+def get_tts_engine(state) -> object | None:
     """Return the shared local TTS engine, building it once and caching it.
 
     ``None`` means no local engine is available; the viewer then shows voice
@@ -171,7 +170,7 @@ def get_tts_engine(state) -> "Optional[object]":
     return getattr(state, "tts", None)
 
 
-def get_llm_client(state) -> "Optional[object]":
+def get_llm_client(state) -> object | None:
     """Return the shared local LLM / vision client, building it once and caching it.
 
     ``None`` means the ``[vision]`` extra is not installed — graceful: the reader
@@ -191,7 +190,7 @@ def get_llm_client(state) -> "Optional[object]":
     return getattr(state, "llm", None)
 
 
-def get_ocr_engine(state) -> "Optional[object]":
+def get_ocr_engine(state) -> object | None:
     """Return the shared local OCR engine, building it once and caching it.
 
     The engine reads *sparse* pages (no text layer) so a scanned PDF reads like a
@@ -219,7 +218,7 @@ def _voice_info(state) -> dict:
         return {"available": False, "engine": None, "voices": [], "styles": []}
     try:
         voices = engine.list_voices()
-    except Exception:
+    except Exception:  # noqa: BLE001
         voices = []
     from ..voice import style_names
 
@@ -286,11 +285,11 @@ def _vision_info(state, *, probe: bool = False) -> dict:
             refresh()  # re-probe so "start Ollama later, reload" turns green
     try:
         available = bool(client.available)
-    except Exception:  # pragma: no cover - the property already guards itself
+    except Exception:  # pragma: no cover - the property already guards itself  # noqa: BLE001
         available = False
     # The model list is cache-only (populated by the last probe / the WS hello),
     # so this never triggers a network round-trip on the REST path.
-    models = getattr(client, "list_cached_models", lambda: [])()
+    models = getattr(client, "list_cached_models", list)()
     return {"available": available, "installed": True, "model": model,
             "models": models, "host": host}
 
@@ -317,7 +316,7 @@ def build_api_router(state) -> APIRouter:
         return JSONResponse(_info_payload(state))
 
     @router.post("/load")
-    async def load_upload(file: UploadFile = File(...)) -> JSONResponse:
+    async def load_upload(file: UploadFile = File(...)) -> JSONResponse:  # noqa: B008
         content = await file.read()
         if not content:
             raise HTTPException(status_code=400, detail="empty upload")

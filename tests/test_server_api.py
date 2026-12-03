@@ -166,7 +166,8 @@ def _full_state(**cfg_kwargs):
 def test_api_info_includes_settings(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from ownvoicereader.server.api import build_api_router, _info_payload
+
+    from ownvoicereader.server.api import _info_payload, build_api_router
 
     target = tmp_path / "config.yaml"
     monkeypatch.setenv("OWNVOICEREADER_CONFIG", str(target))
@@ -195,7 +196,7 @@ def test_api_info_includes_settings(tmp_path, monkeypatch):
 def test_post_api_save_persists(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from ownvoicereader.config import save_config
+
     from ownvoicereader.server.api import build_api_router
 
     target = tmp_path / "config.yaml"
@@ -253,6 +254,7 @@ def test_post_api_save_empty_body_saves_current(tmp_path, monkeypatch):
     # current settings — the button always persists the live config.
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from ownvoicereader.server.api import build_api_router
 
     target = tmp_path / "config.yaml"
@@ -275,6 +277,7 @@ def test_post_api_save_persists_ollama_host(tmp_path, monkeypatch):
     # M4: the "Save" button persists the Ollama host the user typed into the input.
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from ownvoicereader.server.api import build_api_router
 
     target = tmp_path / "config.yaml"

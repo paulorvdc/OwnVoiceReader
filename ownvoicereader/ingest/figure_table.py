@@ -25,9 +25,7 @@ self-describing document.
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
-import pymupdf  # PyMuPDF; `fitz` is a deprecated alias.
 from pymupdf import Rect
 
 from ..model import BBox, Block, BlockKind, ReadingDocument
@@ -59,7 +57,7 @@ def _overlaps(a: BBox, b: BBox, frac: float = _DEDUP_OVERLAP) -> bool:
 # --------------------------------------------------------------------------- #
 # Tables
 # --------------------------------------------------------------------------- #
-def extract_tables(doc: ReadingDocument, source, skip: Optional[set[int]] = None) -> list[Block]:
+def extract_tables(doc: ReadingDocument, source, skip: set[int] | None = None) -> list[Block]:
     """Return one :class:`Block` (``TABLE``) per table found on every page.
 
     ``source`` is the open :class:`PdfSource`; ``find_tables()`` yields each
@@ -92,7 +90,7 @@ def extract_tables(doc: ReadingDocument, source, skip: Optional[set[int]] = None
 # --------------------------------------------------------------------------- #
 # Figures
 # --------------------------------------------------------------------------- #
-def extract_figures(doc: ReadingDocument, source, skip: Optional[set[int]] = None) -> list[Block]:
+def extract_figures(doc: ReadingDocument, source, skip: set[int] | None = None) -> list[Block]:
     """Return one :class:`Block` (``FIGURE``) per image region, cropped to a PNG.
 
     Each embedded image region of a page is cropped with ``get_pixmap`` (the
@@ -162,7 +160,7 @@ def _figure_regions(page, data: dict) -> list[Rect]:
 # Orchestration
 # --------------------------------------------------------------------------- #
 def add_figure_table_blocks(doc: ReadingDocument, source=None,
-                            skip_pages: Optional[set[int]] = None) -> int:
+                            skip_pages: set[int] | None = None) -> int:
     """Populate ``doc.blocks`` with the page's TABLE and FIGURE blocks.
 
     Runs *after* the reading-ordered text blocks so figures/tables sit in the
@@ -195,7 +193,7 @@ def add_figure_table_blocks(doc: ReadingDocument, source=None,
 
 
 def extract_figure_table(doc: ReadingDocument, source=None,
-                         skip_pages: Optional[set[int]] = None) -> tuple[list[Block], dict[int, list[BBox]]]:
+                         skip_pages: set[int] | None = None) -> tuple[list[Block], dict[int, list[BBox]]]:
     """Extract the page's TABLE/FIGURE blocks *and* their per-page bboxes in a
     single ``find_tables`` pass.
 
@@ -226,7 +224,7 @@ def extract_figure_table(doc: ReadingDocument, source=None,
     return blocks, element_bboxes
 
 
-def render_region(source, page: int, bbox, dpi: int = _FIGURE_DPI) -> Optional[bytes]:
+def render_region(source, page: int, bbox, dpi: int = _FIGURE_DPI) -> bytes | None:
     """Rasterise the page-space region ``bbox`` on ``page`` to PNG bytes.
 
     The single place page regions are rendered: figure extraction crops its image

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """packaging/diagnose_build.py — dump the on-disk build layout + tool versions.
 
 A platform-specific packaging quirk (a malformed .app, a missing _internal/, a renamed
@@ -54,7 +53,7 @@ def main() -> int:
     # A .app on macOS, a one-dir on Linux/Windows: surface the structure the bootloader
     # and the packaging scripts expect. Directories + files >1 MB, top 4 path levels
     # (enough to see Contents/MacOS, Contents/Resources/_internal, _internal/voice/...).
-    print(f"\ndist/ layout (dirs + files >1 MB, top 4 levels):")
+    print("\ndist/ layout (dirs + files >1 MB, top 4 levels):")
     for p in sorted(dist.rglob("*")):
         rel = p.relative_to(dist)
         if len(rel.parts) > 4:
@@ -106,7 +105,7 @@ def _glibc_required_for_lib(lib: Path) -> str | None:
         if not shutil.which(cmd[0]):
             continue
         try:
-            out = subprocess.run([*cmd, str(lib)], capture_output=True, text=True).stdout
+            out = subprocess.run([*cmd, str(lib)], check=False, capture_output=True, text=True).stdout
         except OSError:
             continue
         versions = re.findall(r"GLIBC_(\d+\.\d+)", out)

@@ -16,8 +16,8 @@ import pytest
 
 from ownvoicereader import cli
 from ownvoicereader.config import Config
-from ownvoicereader.server.app import ServerState, _free_port, create_app
 from ownvoicereader.server import window
+from ownvoicereader.server.app import ServerState, _free_port, create_app
 
 
 # --------------------------------------------------------------------------- #
@@ -101,7 +101,7 @@ def test_open_native_window_unavailable(monkeypatch):
     """When no backend can open, open_native_window raises WindowUnavailable."""
     try:
         import webview
-    except Exception:
+    except Exception:  # noqa: BLE001
         # pywebview not installed: the import inside open_native_window fails.
         with pytest.raises(window.WindowUnavailable):
             window.open_native_window("http://127.0.0.1:1/")
@@ -274,7 +274,7 @@ def test_consoleless_window_path_does_not_crash_on_isatty(monkeypatch, tmp_path)
         uvicorn.Config(create_app(ServerState(config=Config())),
                        host="127.0.0.1", port=0, log_level="info")
         crashed = None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         crashed = exc
     assert isinstance(crashed, ValueError) and "formatter" in str(crashed).lower()
 

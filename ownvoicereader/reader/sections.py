@@ -20,8 +20,7 @@ header filtering), so ``block_start`` maps cleanly onto cue indices.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 from ..model import Block
 from .references import caption_target
@@ -120,9 +119,7 @@ def _label_ok(text: str) -> bool:
         return False
     if _URL_RE.search(t):
         return False
-    if _leading_section_num(t) > _MAX_SECTION_NUM:
-        return False
-    return True
+    return not _leading_section_num(t) > _MAX_SECTION_NUM
 
 
 # --------------------------------------------------------------------------- #
@@ -155,7 +152,7 @@ _KIND_RX = {
 _HEADING_SEP = " .:\t\u2014\u2013-"
 
 
-def _front_back_opener(text: str) -> Optional[str]:
+def _front_back_opener(text: str) -> str | None:
     """Return the front/back-matter *kind* if ``text`` opens a block as such a
     heading, else ``None``. See the note above: the keyword must sit at the start
     and be followed by a separator and a Capitalized word or the end — a lowercase
@@ -191,7 +188,7 @@ def _is_caption_or_cell(block: Block, text: str) -> bool:
         return True
     try:
         return caption_target(block) is not None
-    except Exception:  # pragma: no cover - a malformed caption must never abort
+    except Exception:  # pragma: no cover - a malformed caption must never abort  # noqa: BLE001
         return False
 # Known un-numbered section names (start-of-line).
 _NAMED_SECTIONS = (
@@ -259,7 +256,7 @@ def _body_font_size(blocks: list[Block]) -> float:
 
 
 def _heading_kind(block: Block, text: str, body_fs: float,
-                  allow_prominent: bool = True) -> Optional[tuple[str, str]]:
+                  allow_prominent: bool = True) -> tuple[str, str] | None:
     """Classify a *body* block as a section/subsection heading, or ``None``.
 
     Returns ``(kind, label)`` for a heading, else ``None`` (the block is ordinary
@@ -503,7 +500,7 @@ def detect_sections(blocks: list[Block]) -> list[Section]:
     return sections
 
 
-def section_for_block(sections: list[Section], block_index: int) -> Optional[Section]:
+def section_for_block(sections: list[Section], block_index: int) -> Section | None:
     """Return the section that owns ``block_index`` (the last whose range contains
     it). ``None`` for blocks that precede the first section (shouldn't happen)."""
     chosen = None

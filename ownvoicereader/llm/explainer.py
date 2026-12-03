@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Optional
 
 from ..model import Block, BlockKind, ReadingDocument
 from ..reader.references import caption_target
@@ -130,7 +129,7 @@ _TABLE_PROMPT = (
 )
 
 
-def _grid_text(grid: Optional[list[list]], max_chars: int = _GRID_MAX_CHARS,
+def _grid_text(grid: list[list] | None, max_chars: int = _GRID_MAX_CHARS,
                max_rows: int = _GRID_MAX_ROWS) -> str:
     """A compact, spoken-irrelevant text rendering of a table's cells for the
     VLM. Empty cells are dropped; the whole thing is length-bounded."""
@@ -207,13 +206,13 @@ class Explainer:
 
         try:
             out = call()
-        except Exception as exc:  # a vision failure must never abort the read
+        except Exception as exc:  # a vision failure must never abort the read  # noqa: BLE001
             log.warning("vision describe failed for %s: %s", item.target, exc)
             return ""
         return (out or "").strip()
 
     @staticmethod
-    def _render_table(block: Block, source) -> Optional[bytes]:
+    def _render_table(block: Block, source) -> bytes | None:
         """Render a table's region to a PNG and cache it on the block."""
         from ..ingest.figure_table import render_region
 
@@ -225,7 +224,7 @@ class Explainer:
     # -- background batch --------------------------------------------------- #
     def precompute(self, schedule: dict[int, list[ExplainItem]],
                    media_by_target: dict[str, Block],
-                   doc: Optional[ReadingDocument] = None,
+                   doc: ReadingDocument | None = None,
                    source=None) -> int:
         """Fill ``item.vision`` (and recompose ``item.text``) for every scheduled
         explanation that has a linked media block. Returns how many got a vision
@@ -245,7 +244,7 @@ class Explainer:
                 from ..ingest.pdf_source import PdfSource
 
                 src = PdfSource.from_path(doc.source_path)
-            except Exception as exc:  # pragma: no cover
+            except Exception as exc:  # pragma: no cover  # noqa: BLE001
                 log.warning("could not open source for vision render: %s", exc)
                 src = None
         try:

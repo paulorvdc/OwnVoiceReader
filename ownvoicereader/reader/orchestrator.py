@@ -22,25 +22,31 @@ from __future__ import annotations
 import logging
 import re
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
-from ..model import BBox, Block, BlockKind, ReadingDocument, ReadingEvent, ReadingEventType
+from ..model import (
+    BBox,
+    Block,
+    BlockKind,
+    ReadingDocument,
+    ReadingEvent,
+    ReadingEventType,
+)
 from ..voice import get_style, style_names
 from ..voice.tts_engine import TtsEngine, TtsUnavailable
+from .references import build_index
 from .sections import (
     Section,
-    detect_sections,
-    section_for_block,
     _body_font_size,
+    detect_sections,
     is_heading,
+    section_for_block,
 )
-from .references import build_index
 from .timeline import (
     ExplainItem,
     build_explain_schedule,
-    start_marker_text,
     end_marker_text,
+    start_marker_text,
 )
 
 log = logging.getLogger("ownvoicereader.reader.orchestrator")
@@ -66,7 +72,7 @@ class Cue:
     text: str
     block_id: str
     page: int
-    bbox: Optional[BBox] = None
+    bbox: BBox | None = None
     kind: ReadingEventType = ReadingEventType.TEXT
     is_header: bool = False
     # M1.5 checkpoint 2: section-aware navigation.
@@ -123,9 +129,7 @@ def _is_running_header(block: Block, text: str, body_fs: float) -> bool:
         return False
     if len(text) >= _MAX_HEADER_CHARS:
         return False
-    if is_heading(block, text, body_fs):
-        return False
-    return True
+    return not is_heading(block, text, body_fs)
 
 
 def _lead_in_spoken(lead_in: str, text: str) -> str:
@@ -279,7 +283,7 @@ def build_cues(doc: ReadingDocument, config=None, scope=None) -> list[Cue]:
 class Orchestrator:
     """Playback state machine over a document's cues."""
 
-    def __init__(self, doc: ReadingDocument, tts: Optional[TtsEngine],
+    def __init__(self, doc: ReadingDocument, tts: TtsEngine | None,
                  config=None, scope=None, llm=None):
         self.doc = doc
         self.tts = tts
@@ -291,7 +295,7 @@ class Orchestrator:
         self.state = "idle"  # idle | playing | paused | stopped
         self._style = get_style(config.style if config else None)
         self._voice = config.voice if config else None
-        self._last: Optional[tuple[Cue, Optional[bytes], ReadingEvent]] = None
+        self._last: tuple[Cue, bytes | None, ReadingEvent] | None = None
         # M1.5 checkpoint 2: speak a section's name when the reader jumps in.
         # On by default (the user's choice); a later milestone can make it a
         # per-style knob.
@@ -377,10 +381,10 @@ class Orchestrator:
         }
 
     # --- section navigation (M1.5 checkpoint 2) -------------------------- #
-    def section_at(self, pos: int) -> Optional[Section]:
+    def section_at(self, pos: int) -> Section | None:
         """The section whose cue range contains ``pos`` (last one started at or
         before ``pos``). ``None`` if there are no sections."""
-        cur: Optional[Section] = None
+        cur: Section | None = None
         for sec in self.sections:
             if sec.cue_start < 0:
                 continue
@@ -409,7 +413,7 @@ class Orchestrator:
         if pos > cur.cue_start:
             return cur.cue_start
         cur_idx = cur.index
-        prev: Optional[Section] = None
+        prev: Section | None = None
         for sec in self.sections:
             if sec.index < cur_idx:
                 prev = sec
@@ -427,7 +431,7 @@ class Orchestrator:
         cur = self.section_at(pos)
         if cur is None:
             return 0
-        prev: Optional[Section] = None
+        prev: Section | None = None
         for sec in self.sections:
             if sec.index < cur.index:
                 prev = sec
@@ -488,11 +492,11 @@ class Orchestrator:
         self._style = get_style(name)
         return self._style.name
 
-    def set_voice(self, voice: Optional[str]) -> Optional[str]:
+    def set_voice(self, voice: str | None) -> str | None:
         self._voice = voice
         return voice
 
-    def set_model(self, model: Optional[str]) -> Optional[str]:
+    def set_model(self, model: str | None) -> str | None:
         """Switch the vision/LLM model live. Updates the shared client (so the
         badge + next document load use it) and records it on the config (so
         "Save" persists it). Vision for the *current* document is already
@@ -501,7 +505,7 @@ class Orchestrator:
         if model and self.llm is not None and hasattr(self.llm, "model"):
             try:
                 self.llm.model = model
-            except Exception:  # pragma: no cover - a read-only model property
+            except Exception:  # pragma: no cover - a read-only model property  # noqa: BLE001, S110
                 pass
         if self.config is not None:
             self.config.llm_model = model
@@ -514,7 +518,7 @@ class Orchestrator:
             self.config.local_only = bool(local_only)
         return bool(local_only)
 
-    def set_ollama_host(self, host: Optional[str]) -> Optional[str]:
+    def set_ollama_host(self, host: str | None) -> str | None:
         """Point the shared vision client at a different Ollama server, live
         (M4: the viewer's host picker / "Refresh models" button). Updates the shared
         client's host (so the next probe / document load reaches the new server) and
@@ -525,7 +529,7 @@ class Orchestrator:
         if self.llm is not None:
             try:
                 self.llm.set_host(host or None)
-            except Exception:  # pragma: no cover - a read-only / foreign client
+            except Exception:  # pragma: no cover - a read-only / foreign client  # noqa: BLE001, S110
                 pass
         if self.config is not None:
             self.config.ollama_host = host or None
@@ -551,7 +555,7 @@ class Orchestrator:
         return self.pos
 
     # --- production ------------------------------------------------------ #
-    def _event_for(self, cue: Cue, spoken: Optional[str] = None) -> ReadingEvent:
+    def _event_for(self, cue: Cue, spoken: str | None = None) -> ReadingEvent:
         return ReadingEvent(
             type=ReadingEventType.TEXT,
             text=spoken if spoken is not None else cue.text,
@@ -560,7 +564,7 @@ class Orchestrator:
             meta=cue.meta,
         )
 
-    async def _synthesize(self, text: str) -> Optional[bytes]:
+    async def _synthesize(self, text: str) -> bytes | None:
         """Synthesize ``text`` with the current style/voice. Returns the WAV
         bytes, or ``None`` when there is no TTS or synthesis failed — the caller
         decides whether a failure becomes a NOTICE."""
@@ -659,7 +663,7 @@ class Orchestrator:
             self._pending_explain.append(
                 _Speak(end_marker_text(), {"kind": "explain", "phase": "end"}))
 
-    async def emit_next(self) -> Optional[tuple[ReadingEvent, Optional[bytes]]]:
+    async def emit_next(self) -> tuple[ReadingEvent, bytes | None] | None:
         """Return the next reading unit and its WAV bytes (or ``None``).
 
         A **pending figure/table explanation** (A7) is emitted *first* — it was
@@ -732,7 +736,7 @@ class Orchestrator:
         self._last = (cue, audio, event)
         return event, audio
 
-    async def replay(self) -> Optional[tuple[ReadingEvent, Optional[bytes]]]:
+    async def replay(self) -> tuple[ReadingEvent, bytes | None] | None:
         """Re-synthesize and return the most recently spoken unit.
 
         That unit may be a *cue* or an *explanation* (a pending follow-on, whose

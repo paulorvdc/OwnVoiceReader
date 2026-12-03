@@ -43,9 +43,8 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Optional
 
-from ..model import Block, BBox
+from ..model import BBox, Block
 from .text_extractor import Line
 
 log = logging.getLogger("ownvoicereader.ingest.order")
@@ -100,7 +99,7 @@ _MARKER_RE = re.compile(
 #      glues onto the body that follows it.
 # A lone section number / label ("1", "3.2", "Appendix A") — the shape the layout
 # may leave on its own baseline.
-_LONENUM_RE = re.compile(r"^(?:\d+(?:\.\d+)*|Appendix\s+[A-Z])\.?$", re.I)
+_LONENUM_RE = re.compile(r"^(?:\d+(?:\.\d+)*|Appendix\s+[A-Z])\.?$", re.IGNORECASE)
 # A *definite* numbered heading: "N …" / "N.N …" with a following Capitalized word
 # (a body sentence "10 experiments…" has a lowercase word after the number, so it
 # is not a heading).
@@ -226,9 +225,7 @@ def _is_stray(text: str) -> bool:
         # "1", "2", "•", "E‡", "—": footnote / section markers.
         return True
     # A bare page number (optionally with a hyphen / dot).
-    if _DIGITS_RE.fullmatch(t.replace(" ", "")):
-        return True
-    return False
+    return bool(_DIGITS_RE.fullmatch(t.replace(" ", "")))
 
 
 def _detect_columns(
@@ -460,7 +457,7 @@ def _read_columns(page_lines: list[Line], slots: list[tuple[float, float]]) -> l
 
 def _clean_body_slots(
     page_lines: list[Line], intervals: list[tuple[float, float]],
-    page_width: float, page_height: float, modal_slots: Optional[list[tuple[float, float]]],
+    page_width: float, page_height: float, modal_slots: list[tuple[float, float]] | None,
 ) -> list[tuple[float, float]]:
     """The column slots for a page that carries full-width lanes: detected from
     the *clean body* (the lines outside every full-width interval) so a wide
@@ -486,7 +483,7 @@ def _slot_key(slots: list[tuple[float, float]], page_width: float) -> tuple:
 def _modal_slots(
     by_page: dict[int, list[Line]], page_geometry: list[tuple[float, float]],
     page_count: int, element_bboxes: dict[int, list[BBox]],
-) -> Optional[list[tuple[float, float]]]:
+) -> list[tuple[float, float]] | None:
     """The document's *normal* multi-column slot layout, used as a fallback for a
     table-dominant page whose own clean body is too small to detect a gutter.
 
@@ -533,7 +530,7 @@ def _modal_slots(
 
 def _order_banded_page(
     page_lines: list[Line], page_width: float, page_height: float,
-    page_bboxes: list[BBox], modal_slots: Optional[list[tuple[float, float]]],
+    page_bboxes: list[BBox], modal_slots: list[tuple[float, float]] | None,
 ) -> list[Block]:
     """Read one page that carries full-width element bboxes. The full-width
     elements become single-column *lanes* (their lines in (y, x) order) placed at
@@ -558,7 +555,7 @@ def order_lines(
     lines: list[Line],
     page_geometry: list[tuple[float, float]],
     page_count: int,
-    element_bboxes: Optional[dict[int, list[BBox]]] = None,
+    element_bboxes: dict[int, list[BBox]] | None = None,
 ) -> list[Block]:
     """Return text :class:`Block` objects in reading order across all pages.
 

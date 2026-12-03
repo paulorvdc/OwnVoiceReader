@@ -20,13 +20,13 @@ from .explainer import Explainer, link_media
 
 __all__ = [
     "DEFAULT_MODEL",
+    "Explainer",
     "LlmClient",
     "LlmUnavailable",
     "NullLlmClient",
     "OllamaClient",
     "build_llm_client",
     "is_vision_available",
-    "resolve_model",
-    "Explainer",
     "link_media",
+    "resolve_model",
 ]

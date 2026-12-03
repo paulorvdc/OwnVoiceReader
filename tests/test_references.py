@@ -21,9 +21,9 @@ from __future__ import annotations
 
 from ownvoicereader.model import Block, BlockKind
 from ownvoicereader.reader.references import (
+    build_index,
     caption_target,
     find_mentions,
-    build_index,
 )
 
 

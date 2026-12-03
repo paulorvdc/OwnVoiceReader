@@ -15,53 +15,53 @@ from __future__ import annotations
 import logging
 
 from ..model import ReadingDocument
-from .pdf_source import PdfSource, open_pdf, DocumentMetadata
-from .text_extractor import Line, extract_lines, flag_sparse_pages, extract
-from .reading_order import order_lines
 from .figure_table import (
     add_figure_table_blocks,
-    extract_tables,
-    extract_figures,
     extract_figure_table,
+    extract_figures,
+    extract_tables,
     render_region,
 )
 from .ocr import (
+    NullOcrEngine,
     OcrEngine,
     OcrLine,
     RapidOcrEngine,
     TesseractEngine,
-    NullOcrEngine,
+    build_ocr_engine,
     ocr_page,
     ocr_sparse_pages,
-    build_ocr_engine,
 )
+from .pdf_source import DocumentMetadata, PdfSource, open_pdf
+from .reading_order import order_lines
+from .text_extractor import Line, extract, extract_lines, flag_sparse_pages
 
 log = logging.getLogger("ownvoicereader.ingest")
 
 __all__ = [
-    "PdfSource",
-    "open_pdf",
     "DocumentMetadata",
     "Line",
-    "extract_lines",
-    "flag_sparse_pages",
-    "extract",
-    "order_lines",
-    "extract_tables",
-    "extract_figures",
-    "extract_figure_table",
-    "add_figure_table_blocks",
-    "render_region",
+    "NullOcrEngine",
     # M3: OCR fallback for pages without a text layer.
     "OcrEngine",
     "OcrLine",
+    "PdfSource",
     "RapidOcrEngine",
     "TesseractEngine",
-    "NullOcrEngine",
+    "add_figure_table_blocks",
+    "build_document",
+    "build_ocr_engine",
+    "extract",
+    "extract_figure_table",
+    "extract_figures",
+    "extract_lines",
+    "extract_tables",
+    "flag_sparse_pages",
     "ocr_page",
     "ocr_sparse_pages",
-    "build_ocr_engine",
-    "build_document",
+    "open_pdf",
+    "order_lines",
+    "render_region",
 ]
 
 

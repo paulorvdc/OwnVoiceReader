@@ -171,6 +171,7 @@ def _stream_state():
 def test_ws_set_model_and_local_only(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from starlette.testclient import TestClient
+
     from ownvoicereader.server.api import build_api_router
     from ownvoicereader.server.stream import build_stream_router
 
@@ -216,6 +217,7 @@ def test_ws_set_voice_and_style_resync(tmp_path, monkeypatch):
     connection's read; they are persisted only when the user then clicks "Save".)"""
     from fastapi import FastAPI
     from starlette.testclient import TestClient
+
     from ownvoicereader.server.api import build_api_router
     from ownvoicereader.server.stream import build_stream_router
 
@@ -248,6 +250,7 @@ def test_ws_set_model_accepts_model_key_and_local_only_defaults_true(
     omits the value (the handler defaults it to True — the safe posture)."""
     from fastapi import FastAPI
     from starlette.testclient import TestClient
+
     from ownvoicereader.server.api import build_api_router
     from ownvoicereader.server.stream import build_stream_router
 
@@ -313,6 +316,7 @@ def test_ws_set_ollama_host_returns_vision_frame(tmp_path, monkeypatch):
     host the reader now points at, and the host is recorded on the shared config."""
     from fastapi import FastAPI
     from starlette.testclient import TestClient
+
     from ownvoicereader.server.api import build_api_router
     from ownvoicereader.server.stream import build_stream_router
 

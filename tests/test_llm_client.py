@@ -15,14 +15,12 @@ Two layers of coverage:
 
 from __future__ import annotations
 
-import importlib
 import socket
 from types import SimpleNamespace
 
 import pytest
 
 from ownvoicereader.config import Config
-from ownvoicereader.llm import client as c
 from ownvoicereader.llm.client import (
     DEFAULT_HOST,
     DEFAULT_MODEL,

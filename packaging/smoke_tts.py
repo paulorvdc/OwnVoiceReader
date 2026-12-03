@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """packaging/smoke_tts.py — prove the *bundled* Piper TTS works, cross-platform.
 
 After the PyInstaller build the bundle contains a single native executable that runs

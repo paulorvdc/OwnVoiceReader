@@ -16,16 +16,22 @@ from __future__ import annotations
 
 import asyncio
 
-from ownvoicereader.model import Block, BlockKind, BBox, ReadingDocument, ReadingEventType
-from ownvoicereader.reader.references import build_index
+from ownvoicereader.model import (
+    BBox,
+    Block,
+    BlockKind,
+    ReadingDocument,
+    ReadingEventType,
+)
 from ownvoicereader.reader.orchestrator import Cue, Orchestrator
+from ownvoicereader.reader.references import build_index
 from ownvoicereader.reader.timeline import (
     ExplainItem,
-    compose_explanation,
-    build_explain_schedule,
     _context_of,
-    start_marker_text,
+    build_explain_schedule,
+    compose_explanation,
     end_marker_text,
+    start_marker_text,
 )
 
 

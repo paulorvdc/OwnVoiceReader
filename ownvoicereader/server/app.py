@@ -21,7 +21,6 @@ import time
 import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -31,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import __version__
 from ..config import Config
 from ..model import ReadingDocument
-from .api import build_api_router, load_document_by_path, get_tts_engine
+from .api import build_api_router, get_tts_engine, load_document_by_path
 from .stream import build_stream_router
 
 log = logging.getLogger("ownvoicereader.server")
@@ -58,11 +57,11 @@ class ServerState:
     """Single in-process state object shared by the API + stream routers."""
 
     config: Config
-    document: Optional[ReadingDocument] = None
-    pdf_path: Optional[str] = None
-    temp_dir: Optional[Path] = None
+    document: ReadingDocument | None = None
+    pdf_path: str | None = None
+    temp_dir: Path | None = None
     started_at: float = field(default_factory=time.time)
-    load_error: Optional[str] = None
+    load_error: str | None = None
     # Shared local TTS engine (built lazily, cached).
     tts: object = None
     _tts_tried: bool = False
@@ -140,11 +139,11 @@ def _open_when_ready(url: str, timeout: float = 15.0) -> None:
                 with urllib.request.urlopen(url + "healthz", timeout=1) as r:
                     if r.status == 200:
                         break
-            except Exception:
+            except Exception:  # noqa: BLE001
                 time.sleep(0.2)
         try:
             webbrowser.open(url)
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:  # pragma: no cover  # noqa: BLE001
             log.warning("could not open browser: %s", exc)
 
     threading.Thread(target=_go, daemon=True).start()
@@ -172,9 +171,9 @@ def _run_headless(config: Config) -> int:
     player, and prints a short transcript + summary to stdout. Returns the
     number of cues spoken.
     """
-    from .api import load_document_by_path, get_llm_client
     from ..reader.orchestrator import Orchestrator
     from ..voice import build_player
+    from .api import get_llm_client, load_document_by_path
 
     if not config.pdf_path:
         print("ownvoicereader --auto needs a PDF path (no UI in headless mode)",
@@ -232,7 +231,7 @@ def _ensure_free_port(host: str, port: int) -> int:
     return free
 
 
-def start(config: Config, ui: Optional[str] = None) -> int:
+def start(config: Config, ui: str | None = None) -> int:
     """Entry point used by the CLI.
 
     * ``--auto`` reads the PDF to completion headlessly (A12) and returns.

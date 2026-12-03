@@ -25,18 +25,18 @@ from __future__ import annotations
 
 import pytest
 
-from ownvoicereader.ingest import open_pdf, build_ocr_engine
+from ownvoicereader.ingest import build_ocr_engine, open_pdf
 from ownvoicereader.ingest.figure_table import render_region
 from ownvoicereader.ingest.ocr import NullOcrEngine, _make_engine
 from ownvoicereader.ingest.pdf_source import PdfSource
-from ownvoicereader.ingest.reading_order import order_lines, _detect_columns
+from ownvoicereader.ingest.reading_order import _detect_columns, order_lines
 from ownvoicereader.ingest.text_extractor import (
     Line,
     _iter_lines,
     flag_sparse_pages,
     page_char_counts,
 )
-from ownvoicereader.model import Block, BBox, BlockKind, ReadingDocument
+from ownvoicereader.model import BBox, Block, BlockKind, ReadingDocument
 from ownvoicereader.reader.orchestrator import Cue
 from ownvoicereader.reader.references import (
     ReferenceIndex,

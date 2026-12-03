@@ -36,7 +36,7 @@ import sys
 import threading
 import time
 import urllib.request
-from typing import Callable, Optional
+from collections.abc import Callable
 
 import uvicorn
 
@@ -98,7 +98,7 @@ def _screen_size() -> tuple[int, int]:
             w, h = int(sc.width), int(sc.height)
             if w > 0 and h > 0:
                 return w, h
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
     return IDEAL_WIDTH, IDEAL_HEIGHT
 
@@ -139,7 +139,7 @@ def wait_until_ready(url: str, timeout: float = 15.0) -> bool:
             with urllib.request.urlopen(url + "healthz", timeout=1) as r:
                 if r.status == 200:
                     return True
-        except Exception:
+        except Exception:  # noqa: BLE001
             time.sleep(0.2)
     return False
 
@@ -157,12 +157,12 @@ def _once(fn: Callable[[], None]) -> Callable[[], None]:
         done.set()
         try:
             fn()
-        except Exception as exc:  # pragma: no cover - cleanup must never abort
+        except Exception as exc:  # pragma: no cover - cleanup must never abort  # noqa: BLE001
             log.warning("window cleanup failed: %s", exc)
     return _wrapped
 
 
-def stop_server(server, thread, on_close: Optional[Callable[[], None]] = None) -> None:
+def stop_server(server, thread, on_close: Callable[[], None] | None = None) -> None:
     """Stop the server thread and (optionally) run ``on_close`` (the temp-dir cleanup).
 
     ``should_exit`` / ``join`` are harmless to repeat; the once-guard lives at the
@@ -175,7 +175,7 @@ def stop_server(server, thread, on_close: Optional[Callable[[], None]] = None) -
         on_close()
 
 
-def open_native_window(url: str, *, on_close: Optional[Callable[[], None]] = None,
+def open_native_window(url: str, *, on_close: Callable[[], None] | None = None,
                        title: str = DEFAULT_TITLE, width: int = IDEAL_WIDTH,
                        height: int = IDEAL_HEIGHT,
                        min_size=tuple(DEFAULT_MIN_SIZE)) -> None:
@@ -214,9 +214,9 @@ def open_native_window(url: str, *, on_close: Optional[Callable[[], None]] = Non
         once_close()
 
 
-def launch_window(app, host: str, port: int, *, url: Optional[str] = None,
+def launch_window(app, host: str, port: int, *, url: str | None = None,
                   open_browser: bool = True,
-                  on_close: Optional[Callable[[], None]] = None,
+                  on_close: Callable[[], None] | None = None,
                   title: str = DEFAULT_TITLE, width: int = IDEAL_WIDTH,
                   height: int = IDEAL_HEIGHT,
                   min_size=tuple(DEFAULT_MIN_SIZE)) -> int:
@@ -327,7 +327,7 @@ def _browser_mode_command(url: str, open_browser: bool) -> list:
     return cmd
 
 
-def _terminal_emulator_argv(server_cmd: list, platform: str) -> Optional[list]:
+def _terminal_emulator_argv(server_cmd: list, platform: str) -> list | None:
     """The argv to spawn a terminal emulator that runs ``server_cmd``, per platform.
     Returns None when no terminal emulator is on PATH (a truly headless box — there is
     nothing to show the server in, so the caller keeps the in-process server).
@@ -378,7 +378,7 @@ def _hand_server_to_terminal(url: str, open_browser: bool) -> bool:
         subprocess.Popen(argv, **kwargs)
         log.info("handed the server to a terminal (%s)", argv[0])
         return True
-    except Exception as exc:  # pragma: no cover - a spawn failure is logged, not fatal
+    except Exception as exc:  # pragma: no cover - a spawn failure is logged, not fatal  # noqa: BLE001
         log.warning("could not spawn a terminal for the server: %s", exc)
         return False
 

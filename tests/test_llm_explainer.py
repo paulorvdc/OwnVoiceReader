@@ -23,20 +23,28 @@ import socket
 
 import pytest
 
-from ownvoicereader.model import BBox, Block, BlockKind
-from ownvoicereader.reader.timeline import ExplainItem, compose_explanation, _clean_vision
 from ownvoicereader.llm.client import LlmClient, NullLlmClient
-from ownvoicereader.llm.explainer import Explainer, link_media, _grid_text
+from ownvoicereader.llm.explainer import Explainer, _grid_text, link_media
+from ownvoicereader.model import BBox, Block, BlockKind
+from ownvoicereader.reader.timeline import (
+    ExplainItem,
+    _clean_vision,
+    compose_explanation,
+)
 
 
 # --------------------------------------------------------------------------- #
 # helpers
 # --------------------------------------------------------------------------- #
-def _fig(image: bytes, page: int, bbox=BBox(0, 100, 200, 300)):
+def _fig(image: bytes, page: int, bbox=None):
+    if bbox is None:
+        bbox = BBox(0, 100, 200, 300)
     return Block.figure_block(image, page, bbox)
 
 
-def _table(grid, page: int, bbox=BBox(0, 400, 300, 500)):
+def _table(grid, page: int, bbox=None):
+    if bbox is None:
+        bbox = BBox(0, 400, 300, 500)
     return Block.table_block(grid, page, bbox)
 
 
@@ -331,15 +339,13 @@ _live = _server_reachable()
 @pytest.mark.skipif(not _live, reason="no Ollama server on 11434")
 def test_integration_vision_describes_a_figure():
     import pathlib
-    from ownvoicereader.ingest import open_pdf, build_document
-    from ownvoicereader.llm import build_llm_client, Explainer, link_media
-    from ownvoicereader.reader.references import build_index
-    from ownvoicereader.reader.timeline import build_explain_schedule
+
+    from ownvoicereader.ingest import build_document, open_pdf
+    from ownvoicereader.llm import Explainer, build_llm_client, link_media
 
     pdf = pathlib.Path(__file__).resolve().parent.parent / "test_pdfs" / "1-column_sbc.pdf"
     doc = open_pdf(str(pdf))
     build_document(doc)
-    index = build_index(doc.blocks)
     media = link_media(doc.blocks)
     # Find a captioned figure that is linked to a media block.
     target = next((t for t, b in media.items() if b.kind is BlockKind.FIGURE), None)

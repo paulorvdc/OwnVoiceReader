@@ -14,8 +14,6 @@ from __future__ import annotations
 import os
 import sys
 
-import pytest
-
 from ownvoicereader import cli
 
 
@@ -122,7 +120,7 @@ def test_ensure_stdio_redirects_null_device(monkeypatch, tmp_path):
     log = tmp_path / "OwnVoiceReader.log"
     monkeypatch.setattr(cli, "_windowed_log_path", lambda: str(log))
     monkeypatch.setattr(cli, "_stdio_log_path", None)
-    devnull = open(os.devnull, "w")
+    devnull = open(os.devnull, "w")  # noqa: SIM115
     monkeypatch.setattr("sys.stdout", devnull)
     monkeypatch.setattr("sys.stderr", devnull)
     monkeypatch.delenv("OWNVOICEREADER_LOG", raising=False)
@@ -141,7 +139,7 @@ def test_ensure_stdio_redirects_null_device(monkeypatch, tmp_path):
 
 def test_is_null_device_matches_only_the_null_device(tmp_path):
     # /dev/null itself is detected:
-    assert cli._is_null_device(open(os.devnull, "w")) is True
+    assert cli._is_null_device(open(os.devnull, "w")) is True  # noqa: SIM115
     # a real, writable file is NOT the null device (a different inode):
     with open(tmp_path / "real.log", "w") as real:
         assert cli._is_null_device(real) is False

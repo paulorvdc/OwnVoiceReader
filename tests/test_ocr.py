@@ -20,27 +20,27 @@ absent (so a bare ``[test]`` install never needs the heavy OCR models).
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pymupdf
 import pytest
 
 from ownvoicereader.ingest import (
-    build_ocr_engine,
     build_document,
+    build_ocr_engine,
     ocr_sparse_pages,
     open_pdf,
 )
 from ownvoicereader.ingest.ocr import (
+    NullOcrEngine,
     OcrEngine,
     OcrLine,
-    NullOcrEngine,
     _corners_to_bbox,
 )
 from ownvoicereader.ingest.reading_order import order_lines
 from ownvoicereader.ingest.text_extractor import Line
 from ownvoicereader.model import BlockKind, BlockSource
+
 
 # --------------------------------------------------------------------------- #
 # helpers
@@ -61,7 +61,7 @@ class _StubEngine(OcrEngine):
     def available(self) -> bool:
         return self._available
 
-    def ocr(self, image: "object") -> list[OcrLine]:
+    def ocr(self, image: object) -> list[OcrLine]:
         return self._lines
 
 

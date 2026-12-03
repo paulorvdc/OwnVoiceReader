@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
 
 from ..model import BBox, Block, BlockKind, Reference
 
@@ -141,7 +140,7 @@ def find_mentions(text: str) -> list[Reference]:
     return out
 
 
-def caption_target(block: Block) -> Optional[tuple[str, str]]:
+def caption_target(block: Block) -> tuple[str, str] | None:
     """If ``block`` *is* a figure/table caption, return ``(target, caption_text)``.
 
     A caption is a short block that opens with a label followed by ``:`` / ``.``
@@ -181,7 +180,7 @@ class FigureTableEntry:
     caption: str = ""                # caption text, sans the leading label
     caption_block_id: str = ""
     page: int = 0
-    bbox: Optional[BBox] = None
+    bbox: BBox | None = None
     first_ref_block_id: str = ""     # block holding the first *prose* reference
     first_ref_pos: int = -1          # reading-order position of that block (-1: none)
     first_ref_raw: str = ""          # the matched text, e.g. "Fig. 3"
@@ -198,7 +197,7 @@ class ReferenceIndex:
 
     entries: dict[str, FigureTableEntry] = field(default_factory=dict)
 
-    def get(self, target: str) -> Optional[FigureTableEntry]:
+    def get(self, target: str) -> FigureTableEntry | None:
         return self.entries.get(target)
 
     def __len__(self) -> int:

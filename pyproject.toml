@@ -57,7 +57,7 @@ ocr = ["rapidocr>=3.0", "pytesseract>=0.3"]
 # The client talks to a *local* Ollama server via the `ollama` library (M2.5);
 # the default model is `lfm3-vl:2b`. No cloud, no litellm, no httpx.
 vision = ["ollama>=0.6"]
-test = ["pytest>=8"]
+test = ["pytest>=8", "httpx2>=2.17"]
 # M6 desktop host: open the viewer in its own native window via pywebview's Qt
 # backend (QtWebEngine) — self-contained, so a packaged binary bundles it cleanly.
 # A packaged build installs `all` + `desktop` (core + vision + ocr + the window).

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """packaging/sign_macos.py — ad-hoc sign the macOS .app, inside-out (no --deep).
 
 WHY NOT `codesign --deep`: it is deprecated (Apple) and, on a PySide6 / QtWebEngine
@@ -42,7 +41,7 @@ def _sign(item: Path, critical: bool) -> bool:
     """Ad-hoc sign `item`. A critical seal (main exe / outer .app) MUST succeed;
     a nested-leaf failure is logged but does not abort (no worse than leaving it
     unsigned), so one odd object can never sink the whole sweep."""
-    r = subprocess.run(["codesign", "--force", "--sign", "-", str(item)])
+    r = subprocess.run(["codesign", "--force", "--sign", "-", str(item)], check=False)
     if r.returncode != 0:
         kind = "critical" if critical else "nested"
         print(f"codesign {kind} FAILED on {item}", file=sys.stderr)
@@ -96,10 +95,10 @@ def main() -> int:
     # surface the resulting ad-hoc signature for the CI log
     try:
         out = subprocess.run(
-            ["codesign", "-dv", str(app)], capture_output=True, text=True
+            ["codesign", "-dv", str(app)], check=False, capture_output=True, text=True
         )
         sys.stderr.write("\n".join(out.stderr.splitlines()[:3]) + "\n")
-    except Exception:  # pragma: no cover - the echo is best-effort
+    except Exception:  # pragma: no cover - the echo is best-effort  # noqa: BLE001, S110
         pass
     return 0 if ok else 1
 

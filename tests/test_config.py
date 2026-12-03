@@ -193,9 +193,9 @@ def test_no_credentials_are_ever_persisted(tmp_path, monkeypatch):
     surface = list(PROVIDER_ENV_VARS) + list(PERSIST_FIELDS)
     for name in surface:
         assert not any(cloud in name.lower() for cloud in CLOUD_PROVIDERS), \
-            "proprietary cloud provider in the config surface: %r" % name
+            f"proprietary cloud provider in the config surface: {name!r}"
         assert not any(tok in name for tok in ("_KEY", "TOKEN", "SECRET", "_API")), \
-            "credential-shaped field in the config surface: %r" % name
+            f"credential-shaped field in the config surface: {name!r}"
 
     # (c) Out of the box the provider is the local Ollama server and cloud egress is
     #     forbidden — nothing proprietary is pinged by default.

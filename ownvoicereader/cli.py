@@ -65,10 +65,10 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-_stdio_log_path: "str | None" = None  # set by ensure_stdio when a file is used
+_stdio_log_path: str | None = None  # set by ensure_stdio when a file is used
 
 
-def _windowed_log_path() -> "str | None":
+def _windowed_log_path() -> str | None:
     """Best-effort per-user log file for a console-less launch.
 
     A windowed .exe (Windows), a .app opened from the dock/Spotlight (macOS), or an
@@ -91,7 +91,7 @@ def _windowed_log_path() -> "str | None":
         with open(path, "a", encoding="utf-8"):  # prove the location is writable
             pass
         return path
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -113,11 +113,11 @@ def _is_null_device(stream) -> bool:
         st = os.fstat(stream.fileno())
         nul = os.stat(os.devnull)
         return st.st_dev == nul.st_dev and st.st_ino == nul.st_ino
-    except Exception:
+    except Exception:  # noqa: BLE001
         return False
 
 
-def ensure_stdio() -> "str | None":
+def ensure_stdio() -> str | None:
     """Guarantee ``sys.stdout`` / ``sys.stderr`` are real, writable streams.
 
     A console-less launch — a frozen windowed build (PyInstaller ``--noconsole`` on
@@ -145,10 +145,12 @@ def ensure_stdio() -> "str | None":
 
     path = _windowed_log_path()
     if path is not None:
-        stream = open(path, "a", encoding="utf-8", errors="replace", buffering=1)
+        # Kept open for the process lifetime (reassigned onto sys.stdout/stderr),
+        # so a context manager would close it immediately — not applicable here.
+        stream = open(path, "a", encoding="utf-8", errors="replace", buffering=1)  # noqa: SIM115
         os.environ["OWNVOICEREADER_LOG"] = path
     else:
-        stream = open(os.devnull, "w", encoding="utf-8", errors="replace")
+        stream = open(os.devnull, "w", encoding="utf-8", errors="replace")  # noqa: SIM115
     if sys.stdout is None or _is_null_device(sys.stdout):
         sys.stdout = stream
     if sys.stderr is None or _is_null_device(sys.stderr):
@@ -190,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         from .server.app import start
-    except Exception as exc:  # pragma: no cover - missing optional dep
+    except Exception as exc:  # pragma: no cover - missing optional dep  # noqa: BLE001
         print(f"OwnVoiceReader could not start its server: {exc}", file=sys.stderr)
         print("Install the server extras:  pip install 'ownvoicereader[server]'", file=sys.stderr)
         return 1

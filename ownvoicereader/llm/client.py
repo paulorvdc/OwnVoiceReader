@@ -35,8 +35,8 @@ from __future__ import annotations
 import logging
 import os
 from abc import ABC, abstractmethod
-from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Iterable, Optional, Sequence, Union
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 from ..config import Config
 
@@ -90,20 +90,20 @@ class LlmClient(ABC):
     @abstractmethod
     def _chat_sync(
         self,
-        model: Optional[str],
+        model: str | None,
         messages: Sequence[Message],
         stream: bool,
-        options: Optional[dict],
-    ) -> Union[str, Iterable[str]]:
+        options: dict | None,
+    ) -> str | Iterable[str]:
         """Blocking chat. Returns the full text when ``stream`` is False, else an
         iterator of token strings. Runs the actual provider call (in the Ollama
         client, the ``ollama`` library)."""
 
-    def refresh(self) -> "LlmClient":
+    def refresh(self) -> LlmClient:
         """Force the next :attr:`available` check to re-probe the server."""
         return self
 
-    def set_host(self, host: Optional[str]) -> "LlmClient":
+    def set_host(self, host: str | None) -> LlmClient:
         """Point the client at a different Ollama server (M4: the viewer's host
         picker + "Refresh models"). A no-op on the abstract/null client; overridden
         by :class:`OllamaClient`."""
@@ -111,12 +111,12 @@ class LlmClient(ABC):
 
     def chat(
         self,
-        model: Optional[str] = None,
-        messages: Optional[Sequence[Message]] = None,
+        model: str | None = None,
+        messages: Sequence[Message] | None = None,
         *,
         stream: bool = False,
-        options: Optional[dict] = None,
-    ) -> Union[str, Iterable[str]]:
+        options: dict | None = None,
+    ) -> str | Iterable[str]:
         """Send a chat turn and get the response.
 
         ``messages`` is a list of ``{"role", "content", "images"?}`` turns; a
@@ -131,8 +131,8 @@ class LlmClient(ABC):
         image: bytes,
         prompt: str,
         *,
-        model: Optional[str] = None,
-        options: Optional[dict] = None,
+        model: str | None = None,
+        options: dict | None = None,
     ) -> str:
         """Convenience: a one-image, one-prompt vision turn. Returns the model's
         text answer (empty string on no image / empty answer)."""
@@ -149,7 +149,7 @@ class LlmClient(ABC):
         """The model ids the server reports (``[]`` when unreachable)."""
         return []
 
-    def has_model(self, model: Optional[str] = None) -> bool:
+    def has_model(self, model: str | None = None) -> bool:
         """True if ``model`` (or the client's default) is present on the server."""
         return False
 
@@ -160,12 +160,12 @@ class LlmClient(ABC):
 
     async def achat(
         self,
-        model: Optional[str] = None,
-        messages: Optional[Sequence[Message]] = None,
+        model: str | None = None,
+        messages: Sequence[Message] | None = None,
         *,
         stream: bool = False,
-        options: Optional[dict] = None,
-    ) -> Union[str, Iterable[str]]:
+        options: dict | None = None,
+    ) -> str | Iterable[str]:
         """Async wrapper around :meth:`chat` (runs the blocking call in a thread,
         mirroring :meth:`TtsEngine.synthesize`)."""
         loop = __import__("asyncio").get_running_loop()
@@ -190,12 +190,12 @@ class OllamaClient(LlmClient):
 
     def __init__(
         self,
-        model: Optional[str] = None,
-        host: Optional[str] = None,
+        model: str | None = None,
+        host: str | None = None,
         keep_alive: str = _DEFAULT_KEEP_ALIVE,
     ):
         try:
-            import ollama  # noqa: F401 (imported for the side-effect of validating)
+            import ollama  # (imported for the side-effect of validating)
         except Exception as exc:  # pragma: no cover - only when [vision] absent
             raise ImportError(
                 "the `ollama` library is not installed; "
@@ -210,11 +210,11 @@ class OllamaClient(LlmClient):
         self._client = None
         # Cache the reachability/model probe so repeated `available` checks are
         # cheap; `refresh()` invalidates it.
-        self._available: Optional[bool] = None
+        self._available: bool | None = None
         # M4: the model ids last probed from the server (None until the first
         # probe). Cached so the REST `/api/info` path can list models for the
         # viewer's picker without a network round-trip per request.
-        self._models: Optional[list] = None
+        self._models: list | None = None
 
     # -- server handle ----------------------------------------------------- #
     @property
@@ -245,13 +245,13 @@ class OllamaClient(LlmClient):
             self._available = False
         return self._available
 
-    def refresh(self) -> "OllamaClient":
+    def refresh(self) -> OllamaClient:
         """Force the next :attr:`available` to re-probe (server may have come up)."""
         self._available = None
         self._models = None
         return self
 
-    def set_host(self, host: Optional[str]) -> "OllamaClient":
+    def set_host(self, host: str | None) -> OllamaClient:
         """Point at a different Ollama server (M4: the viewer's host picker /
         "Refresh models" button). Updates the host and invalidates the cached handle
         + probe, so the next ``available`` / ``list_models`` reaches the *new* server.
@@ -317,7 +317,7 @@ class OllamaClient(LlmClient):
                 out.append(name)
         return out
 
-    def has_model(self, model: Optional[str] = None) -> bool:
+    def has_model(self, model: str | None = None) -> bool:
         model = model or self.model
         return any(m == model or m.split(":")[0] == model.split(":")[0]
                    for m in self.list_models())
@@ -325,11 +325,11 @@ class OllamaClient(LlmClient):
     # -- chat -------------------------------------------------------------- #
     def _chat_sync(
         self,
-        model: Optional[str],
+        model: str | None,
         messages: Sequence[Message],
         stream: bool,
-        options: Optional[dict],
-    ) -> Union[str, Iterable[str]]:
+        options: dict | None,
+    ) -> str | Iterable[str]:
         model = model or self.model
         if options is None:
             options = {"temperature": 0.0}
@@ -380,14 +380,14 @@ class NullLlmClient(LlmClient):
     def _chat_sync(self, model, messages, stream, options):
         raise LlmUnavailable("no LLM client (vision extra not installed or server down)")
 
-    def has_model(self, model: Optional[str] = None) -> bool:
+    def has_model(self, model: str | None = None) -> bool:
         return False
 
 
 # --------------------------------------------------------------------------- #
 # Factory
 # --------------------------------------------------------------------------- #
-def resolve_model(config: Optional[Config] = None, model: Optional[str] = None) -> str:
+def resolve_model(config: Config | None = None, model: str | None = None) -> str:
     """The vision model id, resolved: explicit > config > default.
 
     (``Config.from_env`` already folds ``OWNVOICEREADER_LLM_MODEL`` into
@@ -401,10 +401,10 @@ def resolve_model(config: Optional[Config] = None, model: Optional[str] = None) 
 
 
 def build_llm_client(
-    config: Optional[Config] = None,
+    config: Config | None = None,
     *,
-    model: Optional[str] = None,
-    host: Optional[str] = None,
+    model: str | None = None,
+    host: str | None = None,
     null: bool = True,
 ) -> LlmClient:
     """Build the LLM client the explainer will use.
@@ -428,14 +428,14 @@ def build_llm_client(
         return NullLlmClient()
 
 
-def is_vision_available(config: Optional[Config] = None,
-                        model: Optional[str] = None,
-                        host: Optional[str] = None) -> bool:
+def is_vision_available(config: Config | None = None,
+                        model: str | None = None,
+                        host: str | None = None) -> bool:
     """True if a vision model can be reached right now (library present *and* a
     server answers *and* the model is present). A convenience for the UI / banner
     and the explainer's "enhance when ready" decision."""
     client = build_llm_client(config, model=model, host=host)
     try:
         return client.available
-    except Exception:  # pragma: no cover - defensive
+    except Exception:  # pragma: no cover - defensive  # noqa: BLE001
         return False

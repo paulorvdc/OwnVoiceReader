@@ -20,20 +20,20 @@ deterministic and needs no network, sample, or TTS engine.
 from __future__ import annotations
 
 import asyncio
+import itertools
 
-from ownvoicereader.ingest.reading_order import order_lines, _pair_join, _MARKER_RE
+from ownvoicereader.ingest.reading_order import _MARKER_RE, _pair_join, order_lines
 from ownvoicereader.ingest.text_extractor import Line
-from ownvoicereader.model import Block, BBox, ReadingDocument
+from ownvoicereader.model import BBox, Block, ReadingDocument
 from ownvoicereader.reader.orchestrator import (
+    Orchestrator,
     _build,
     build_cues,
-    Orchestrator,
 )
 from ownvoicereader.reader.sections import (
+    _body_font_size,
     detect_sections,
     is_heading,
-    _body_font_size,
-    _heading_kind,
 )
 
 
@@ -85,7 +85,7 @@ def _sectioned_doc():
 # Detection: front matter + numbered sections + back matter
 # --------------------------------------------------------------------------- #
 def test_detect_sections_front_matter_and_body():
-    cues, sections = _build(_sectioned_doc())
+    _, sections = _build(_sectioned_doc())
     kinds = [s.kind for s in sections]
     # Front matter first, in order, then the body sections, then back matter.
     assert kinds[0] == "title"
@@ -100,7 +100,7 @@ def test_detect_sections_front_matter_and_body():
     for label in ("1 Introduction", "2 Method", "3 Results"):
         assert label in by_label, labels
     # Each section's cue range is contiguous and ordered.
-    for a, b in zip(sections, sections[1:]):
+    for a, b in itertools.pairwise(sections):
         assert a.cue_start < b.cue_start, (a.label, b.label, a.cue_start, b.cue_start)
         assert a.cue_end <= b.cue_start
     # "1 Introduction" owns a span of cues (heading + its two body cues).

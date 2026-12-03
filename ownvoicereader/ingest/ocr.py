@@ -47,10 +47,9 @@ import os
 import shutil
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional
 
-from .text_extractor import Line
 from ..model import BlockSource, ReadingDocument
+from .text_extractor import Line
 
 log = logging.getLogger("ownvoicereader.ingest.ocr")
 
@@ -107,7 +106,7 @@ class OcrEngine(ABC):
         """True if this engine can run right now (library — and model — present)."""
 
     @abstractmethod
-    def ocr(self, image: "object") -> list[OcrLine]:
+    def ocr(self, image: object) -> list[OcrLine]:
         """OCR one page image → line-level results in image-pixel coordinates."""
 
 
@@ -127,7 +126,7 @@ class RapidOcrEngine(OcrEngine):
     def __init__(self, dpi: int = DEFAULT_OCR_DPI):
         self.dpi = dpi
         self._engine = None
-        self._import_ok: Optional[bool] = None
+        self._import_ok: bool | None = None
 
     @property
     def available(self) -> bool:
@@ -144,7 +143,7 @@ class RapidOcrEngine(OcrEngine):
             try:
                 import rapidocr  # noqa: F401 - the [ocr] extra
                 self._import_ok = True
-            except Exception as exc:  # pragma: no cover - only when [ocr] absent
+            except Exception as exc:  # pragma: no cover - only when [ocr] absent  # noqa: BLE001
                 log.info("RapidOCR unavailable: %s", exc)
                 self._import_ok = False
         return self._import_ok
@@ -157,7 +156,7 @@ class RapidOcrEngine(OcrEngine):
             self._engine = RapidOCR()
         return self._engine
 
-    def ocr(self, image: "object") -> list[OcrLine]:
+    def ocr(self, image: object) -> list[OcrLine]:
         """Run detection+recognition; normalize the parallel result lists to
         :class:`OcrLine` (one per detected text line)."""
         result = self._get()(image)
@@ -171,7 +170,7 @@ class RapidOcrEngine(OcrEngine):
 # --------------------------------------------------------------------------- #
 # Tesseract (alt, A4)
 # --------------------------------------------------------------------------- #
-def _tesseract_binary() -> Optional[str]:
+def _tesseract_binary() -> str | None:
     """Locate the system ``tesseract`` binary (env override, then PATH)."""
     env_bin = os.environ.get("OWNVOICEREADER_TESSERACT_BIN")
     if env_bin and os.path.isfile(env_bin):
@@ -202,13 +201,14 @@ class TesseractEngine(OcrEngine):
         exist (the binary is a system dependency, not a pip one)."""
         try:
             import pytesseract  # noqa: F401
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
         return _tesseract_binary() is not None
 
-    def ocr(self, image: "object") -> list[OcrLine]:
-        import pytesseract
+    def ocr(self, image: object) -> list[OcrLine]:
         from collections import defaultdict
+
+        import pytesseract
 
         data = pytesseract.image_to_data(
             image, lang=self.lang, config=f"--psm {self.psm}",
@@ -251,14 +251,14 @@ class NullOcrEngine(OcrEngine):
     def available(self) -> bool:
         return False
 
-    def ocr(self, image: "object") -> list[OcrLine]:
+    def ocr(self, image: object) -> list[OcrLine]:
         return []
 
 
 # --------------------------------------------------------------------------- #
 # Geometry: image pixels -> PDF user space
 # --------------------------------------------------------------------------- #
-def _corners_to_bbox(box: "object") -> tuple[float, float, float, float]:
+def _corners_to_bbox(box: object) -> tuple[float, float, float, float]:
     """Collapse an OCR box (a 4-corner list/array ``[[x,y], …]``) to an
     axis-aligned pixel bbox ``[x0, y0, x1, y1]``.
 
@@ -382,7 +382,7 @@ def _env_dpi() -> int:
         return DEFAULT_OCR_DPI
 
 
-def _make_engine(name: str) -> Optional[OcrEngine]:
+def _make_engine(name: str) -> OcrEngine | None:
     """Build the named engine, or ``None`` if it is not a known name."""
     dpi = _env_dpi()
     name = (name or "").lower()
@@ -393,7 +393,7 @@ def _make_engine(name: str) -> Optional[OcrEngine]:
     return None
 
 
-def build_ocr_engine(prefer: Optional[str] = None) -> OcrEngine:
+def build_ocr_engine(prefer: str | None = None) -> OcrEngine:
     """Return the best available local OCR engine.
 
     Preference order (A4): **RapidOCR** (default), then **Tesseract**. An

@@ -85,7 +85,7 @@ class SystemPlayer(Player):
             self._proc.terminate()
             try:
                 self._proc.wait(timeout=1)
-            except Exception:  # pragma: no cover
+            except Exception:  # pragma: no cover  # noqa: BLE001
                 self._proc.kill()
         self._proc = None
 
