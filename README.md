@@ -21,7 +21,7 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.3.0` — the initial build plan (M0–M6) is complete**
+**OwnVoiceReader is at `v0.3.1` — the initial build plan (M0–M6) is complete**
 (shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
 **`v0.2.2`** hardens the **desktop install in general** — how the native window
 behaves when it can't open, on every OS. Every milestone in
@@ -101,7 +101,40 @@ so each paper gets its **one real Abstract and one real References** instead of 
 echoes; the check is **font-cue-free**, so it holds on OCR'd scans. **Reporting:** a new
 *"Reporting a reading-order or section bug"* section (here and in the quickstart) — there
 is deliberately **no `--dump-order` flag** (the fix is heuristics-only), so a **`-vv`
-log** plus the issue tracker is how a regression is reported.
+log** plus the issue tracker is how a regression is reported. **`v0.3.1`**
+continues hardening the **reading order and section detection** that `v0.3.0`
+started — the same *what the narration hears, and in what order* axis, **no
+feature broken or removed**, so it is a **patch** on the `0.3.x` line. Two
+templates still **collapsed their body into a single "abstract" section** — the
+**ACL 2-column** layout (where the section *number* sits on its own baseline
+beside the title, "1" next to "Introduction", the body below) and **SBC**
+(whose headings use a dot, "1. Introduction") — so the heading glued onto its
+body, the short-heading cap failed, and skip/rollback could only move *abstract
+→ acknowledgments → references*. **Reading order** now **un-glues a heading from
+its body**: a lone section number / label is **fused with the title on its own
+baseline** ("1" + "Introduction" → "1 Introduction") and the merge loop
+**flushes at a numbered heading** so it never glues onto the paragraph below
+(a wrapped heading's short lowercase continuation line stays with it; keyword
+openers like "Abstract." / "References" stay on the existing marker split).
+**Sections** gain a **generalized numbered regex** (a space *or* a dot after the
+number → both "1 Introduction" and "1. Introduction" open sections), a
+**two-tier prominence** floor (a *numbered* heading is accepted a hair above the
+body font, while an *un-numbered* one still needs the 1.12× jump, so body-font
+list items stay out), and three **label guards** — a heading label must contain
+a letter (a decorative "123" is not a heading), carry no URL (a "3
+http://dblp.org/…" footnote is not), and start with a number ≤ 30 (a "2024. …"
+reference year is not). A **region guard** keeps the back matter clean: after
+**References**, an *un-numbered* section must stand out by **size**, not merely
+bold, so a bold body-font reference-entry fragment no longer masquerades as a
+section (a genuine size-prominent appendix is still kept). The result: the ACL
+body now yields its **5 numbered sections** (was 1) and SBC its **5 dotted
+sections** (was 1), so `next_section` / `prev_section` / `prev_section_skip`
+navigate the body on both templates; **ACM, 1-column Springer, and IEEE are
+unchanged and green**. The only residuals are deferred and documented in
+`BUILD_PLAN.md` (M1.6b): 2-column Springer still exposes its numbered **list
+items** (structurally identical to its real nested subsections "2.4.1 / 2.4.2 /
+2.4.3" — a tight, validated follow-up), and IEEE's **roman-numeral** headings
+are out of scope.
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port

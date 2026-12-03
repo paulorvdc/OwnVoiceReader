@@ -87,6 +87,95 @@ _MARKER_RE = re.compile(
 )
 
 
+# --- Heading un-gluing (the pair-join + heading-aware flush) ---------------- #
+#
+# A two-column template (e.g. ACL) splits the section *number* onto its own
+# baseline beside the title ("1" at x0~70.9 next to "Introduction" at x0~88.8,
+# body below). Without un-gluing the heading and the first body line merge into
+# one giant block ("1 Introduction Citations are essential…") that fails the
+# short-heading cap in sections.py, so no section opens. Two steps fix it:
+#   1. _pair_join fuses the lone number/label with its same-baseline title, so
+#      the heading reads as one line ("1 Introduction").
+#   2. _merge_into_blocks flushes at a *definite* heading so the heading never
+#      glues onto the body that follows it.
+# A lone section number / label ("1", "3.2", "Appendix A") — the shape the layout
+# may leave on its own baseline.
+_LONENUM_RE = re.compile(r"^(?:\d+(?:\.\d+)*|Appendix\s+[A-Z])\.?$", re.I)
+# A *definite* numbered heading: "N …" / "N.N …" with a following Capitalized word
+# (a body sentence "10 experiments…" has a lowercase word after the number, so it
+# is not a heading).
+_NUMHEAD_RE = re.compile(r"^\d+(?:\.\d+)*[.\s]+[A-Z]")
+# A heading flushed by the heading-aware rule may be at most this many words, so
+# a multi-line body paragraph that happens to start with a heading-shaped line is
+# not broken into fragments.
+_MAX_HEAD_FLUSH_WORDS = 10
+# A heading can wrap to a second short, lowercase, same-font line ("3 Comparison
+# of citation recommendation" / "approaches"); that is a *continuation*, not body.
+_MAX_CONT_WORDS = 6
+
+
+def _pair_join(column_lines: list[Line]) -> list[Line]:
+    """Fuse a lone section number / label with the Capitalized title on its own
+    baseline, so a heading the layout split across two same-baseline lines
+    ("1" | "Introduction") reads as one line ("1 Introduction") and can open a
+    section.
+
+    The number line matches :data:`_LONENUM_RE`; its title is the next
+    same-baseline line in the column that starts with a Capital and is short
+    (1–6 words). A lone number with no such title (a page number, a stray
+    marker) is passed through unchanged.
+    """
+    lines = sorted(column_lines, key=lambda ln: ln.y0)
+    out: list[Line] = []
+    skip: set[int] = set()
+    for i, ln in enumerate(lines):
+        if i in skip:
+            continue
+        if not _LONENUM_RE.fullmatch(ln.text.strip()):
+            out.append(ln)
+            continue
+        # A lone number/label: pair it with the next same-baseline Capitalized
+        # title, if there is one.
+        joined = False
+        for j in range(i + 1, min(i + 3, len(lines))):
+            if j in skip:
+                continue
+            nx = lines[j]
+            ntxt = nx.text.strip()
+            if (abs(nx.y0 - ln.y0) <= (ln.height or 8.0)
+                    and re.match(r"^[A-Z]", ntxt)
+                    and 1 <= len(ntxt.split()) <= 6):
+                out.append(
+                    Line(
+                        page=ln.page,
+                        text=(ln.text.strip() + " " + ntxt).strip(),
+                        x0=min(ln.x0, nx.x0), y0=min(ln.y0, nx.y0),
+                        x1=max(ln.x1, nx.x1), y1=max(ln.y1, nx.y1),
+                        font_size=max(ln.font_size, nx.font_size),
+                        is_bold=ln.is_bold or nx.is_bold,
+                        source=ln.source,
+                    )
+                )
+                skip.add(j)
+                joined = True
+                break
+        if not joined:
+            out.append(ln)
+    return out
+
+
+def _is_heading_continuation(cur_lines: list[Line], ln: Line) -> bool:
+    """True if ``ln`` is a wrapped *second* heading line — short, lowercase-first,
+    same font as the current heading line — so the heading-aware flush must not end
+    the block on it (the heading still wraps)."""
+    t = ln.text.strip()
+    if not t or not t[0].islower():
+        return False
+    if len(t.split()) > _MAX_CONT_WORDS:
+        return False
+    return abs(ln.font_size - cur_lines[-1].font_size) <= _FONT_SPLIT_PT
+
+
 def _project(lines: list[Line], page_width: float) -> tuple[list[int], float, float]:
     """Vertical projection of *body* lines over x.
 
@@ -209,10 +298,16 @@ def _column_index(center_x: float, slots: list[tuple[float, float]]) -> int:
 
 
 def _merge_into_blocks(column_lines: list[Line]) -> list[Block]:
-    """Merge vertically-adjacent lines of one column into paragraph blocks."""
+    """Merge vertically-adjacent lines of one column into paragraph blocks.
+
+    A lone section number / label that the layout put on its own baseline is first
+    pair-joined with its title (:func:`_pair_join`); the merge loop then flushes
+    at a *definite* heading so a heading never glues onto the body below it (see
+    the module note above).
+    """
     if not column_lines:
         return []
-    lines = sorted(column_lines, key=lambda ln: ln.y0)
+    lines = _pair_join(column_lines)
     blocks: list[Block] = []
     cur_lines: list[Line] = []
     cur_gap_ref = 0.0
@@ -258,7 +353,21 @@ def _merge_into_blocks(column_lines: list[Line]) -> list[Block]:
         # separates the front matter and section headings from the body.
         font_break = abs(ln.font_size - cur_lines[-1].font_size) > _FONT_SPLIT_PT
         marker = _MARKER_RE.match(ln.text.strip()) is not None
-        if gap > threshold or font_break or marker:
+        # Heading-aware flush: when the block accumulated so far is a *numbered*
+        # heading ("1 Introduction", "3.2 …"), end it on the first genuine body
+        # line so the heading never glues onto the paragraph below it. A wrapped
+        # second heading line (a short lowercase continuation, e.g. "3 …" /
+        # "approaches") does not end the block. Keyword openers ("Abstract.",
+        # "References") are NOT handled here — they already force a split via the
+        # ``marker`` condition above and must stay merged with their own
+        # paragraph, so the numbered shape is the only thing this adds.
+        curtext = " ".join(x.text for x in cur_lines)
+        heading_done = (
+            _NUMHEAD_RE.match(curtext.strip()) is not None
+            and len(curtext.split()) <= _MAX_HEAD_FLUSH_WORDS
+            and not _is_heading_continuation(cur_lines, ln)
+        )
+        if gap > threshold or font_break or marker or heading_done:
             flush()
             cur_lines = []
             cur_gap_ref = ln.height or _PARAGRAPH_GAP_ABS

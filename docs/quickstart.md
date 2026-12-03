@@ -12,7 +12,7 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.3.0` — the initial build plan (M0–M6) is complete** (shipped in
+> **This is `v0.3.1` — the initial build plan (M0–M6) is complete** (shipped in
 > **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
 > **desktop install in general** — how the native window fails safely when it can't
 > open, on every OS. Both finishing milestones — **M5** (the low-vision-first UI revamp)
@@ -70,6 +70,26 @@ and the callouts are already RTD-ready.
 > **no `--dump-order` flag** — run with **`-vv`** and file the log at
 > <https://github.com/paulorvdc/OwnVoiceReader/issues> (see *"Reporting a
 > reading-order or section bug"* in the README).
+>
+> **`v0.3.1` — continues the `v0.3.0` hardening of reading order + section
+> detection (a patch, no feature broken):** the **ACL 2-column** and **SBC**
+> templates still *collapsed their body into one "abstract" section* (ACL splits
+> the section *number* onto its own baseline, "1" beside "Introduction"; SBC
+> uses a dot, "1. Introduction"), so skip/rollback could only move *abstract →
+> acknowledgments → references*. Reading order now **un-glues a heading from its
+> body** (a lone number/label is fused with its same-baseline title, and the
+> merge loop flushes at a numbered heading), and section detection gains a
+> **generalized numbered regex** (space *or* dot), a **two-tier prominence**
+> floor (a *numbered* heading is accepted a hair above the body font; an
+> *un-numbered* one still needs the 1.12× jump, so body-font list items stay
+> out), and **label guards** (a heading must have a letter, no URL, and a number
+> ≤ 30 — killing a decorative "123", a "3 http://…" footnote, and a "2024. …"
+> year). After **References**, an *un-numbered* section must stand out by
+> **size**, not just bold, so reference-entry fragments stop masquerading as
+> sections. The ACL body now yields its **5 numbered sections** (was 1) and SBC
+> its **5 dotted sections** (was 1), so `next_section` / `prev_section` /
+> `prev_section_skip` navigate the body on both; **ACM / 1-col Springer / IEEE
+> are unchanged**. 287 tests pass.
 >
 > **Two ways to install — pick one:**
 >

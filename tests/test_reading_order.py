@@ -197,6 +197,132 @@ def test_springer_table7_body_reads_left_before_right():
 
 
 # --------------------------------------------------------------------------- #
+# ACL / SBC enhanced section detection (the "skip / rollback" fix).
+#
+# A 2-column ACL template splits the section *number* onto its own baseline
+# ("1" beside "Introduction"), so the heading glues onto its body and the whole
+# body collapses into one "abstract" section — skip / rollback can only move
+# abstract -> acknowledgments -> references. The fix (pair-join + heading-aware
+# flush in reading order, a generalized numbered regex + two-tier prominence in
+# sections) must un-collapse the body. These real-PDF regressions skip cleanly
+# when a sample is absent (test_pdfs/ is gitignored), matching the springer test.
+# --------------------------------------------------------------------------- #
+def test_acl_body_sections_detected():
+    """The reported ACL case: without the fix the whole body collapses into one
+    "abstract" section; with it the 5 numbered body sections are detected and
+    abstract / references stay singletons."""
+    import pytest
+    from collections import Counter
+    from ownvoicereader.ingest import open_pdf, build_document
+    from ownvoicereader.reader.orchestrator import _build
+
+    acl = _PDF_DIR / "2-column_acl.pdf"
+    if not acl.exists():
+        pytest.skip("sample 2-column_acl.pdf not present")
+
+    doc = open_pdf(acl)
+    build_document(doc, ocr_enabled=False)
+    _, secs = _build(doc)
+    kinds = Counter(s.kind for s in secs)
+    body = [s for s in secs if s.kind in ("section", "subsection")]
+    # the body no longer collapses into one giant "abstract" section
+    assert len(body) >= 3, [s.label for s in secs]
+    assert kinds.get("abstract", 0) == 1, dict(kinds)
+    assert kinds.get("references", 0) == 1, dict(kinds)
+    labels = [s.label for s in secs]
+    for want in ("1 Introduction", "2 Related Work", "3 Methodology",
+                 "4 Experiments", "5 Discussion and Conclusion"):
+        assert any(want in l for l in labels), f"ACL missing {want!r}: {labels}"
+
+
+def test_sbc_dotted_sections_detected():
+    """SBC's numbered headings use a dot separator ("1. Introduction"); the fix
+    heals this template the same way — 5 body sections, abstract / references
+    singletons."""
+    import pytest
+    from collections import Counter
+    from ownvoicereader.ingest import open_pdf, build_document
+    from ownvoicereader.reader.orchestrator import _build
+
+    sbc = _PDF_DIR / "1-column_sbc.pdf"
+    if not sbc.exists():
+        pytest.skip("sample 1-column_sbc.pdf not present")
+
+    doc = open_pdf(sbc)
+    build_document(doc, ocr_enabled=False)
+    _, secs = _build(doc)
+    kinds = Counter(s.kind for s in secs)
+    assert kinds.get("abstract", 0) == 1, dict(kinds)
+    assert kinds.get("references", 0) == 1, dict(kinds)
+    labels = [s.label for s in secs]
+    for want in ("1. Introduction", "2. Related Work", "3. Finetuned",
+                 "4. Experimental Evaluation", "5. Conclusion"):
+        assert any(want in l for l in labels), f"SBC missing {want!r}: {labels}"
+
+
+def test_acm_and_1col_springer_no_regression():
+    """The fix must not regress the templates that already worked: ACM and
+    1-col Springer keep their real numbered body sections and abstract /
+    references stay singletons (no author-name false sections)."""
+    import pytest
+    from collections import Counter
+    from ownvoicereader.ingest import open_pdf, build_document
+    from ownvoicereader.reader.orchestrator import _build
+
+    cases = [
+        ("2-column_acm-sigconf.pdf",
+         ("1 Introduction", "2 The Framework",
+          "3 Experimental Showcase", "4 Conclusion, Limitations, and Future Work")),
+        ("1-column_springer.pdf",
+         ("1 Introduction", "2 Related Work",
+          "3 Measuring KGEM (In)stability",
+          "4 Experimentation", "5 Discussion and Conclusion")),
+    ]
+    for name, wants in cases:
+        pdf = _PDF_DIR / name
+        if not pdf.exists():
+            pytest.skip(f"sample {name} not present")
+        doc = open_pdf(pdf)
+        build_document(doc, ocr_enabled=False)
+        _, secs = _build(doc)
+        kinds = Counter(s.kind for s in secs)
+        assert kinds.get("abstract", 0) == 1, f"{name}: {dict(kinds)}"
+        assert kinds.get("references", 0) == 1, f"{name}: {dict(kinds)}"
+        labels = [s.label for s in secs]
+        for want in wants:
+            assert any(want in l for l in labels), f"{name} missing {want!r}: {labels}"
+
+
+def test_springer_2col_real_sections_present():
+    """2-col Springer was already broken at baseline (a few known false
+    positives) and the fix exposes numbered *list* items; we do NOT assert an
+    exact total, but the 7 REAL numbered sections must be present and abstract /
+    references must stay singletons."""
+    import pytest
+    from collections import Counter
+    from ownvoicereader.ingest import open_pdf, build_document
+    from ownvoicereader.reader.orchestrator import _build
+
+    springer = _PDF_DIR / "2-column_springer.pdf"
+    if not springer.exists():
+        pytest.skip("sample 2-column_springer.pdf not present")
+
+    doc = open_pdf(springer)
+    build_document(doc, ocr_enabled=False)
+    _, secs = _build(doc)
+    kinds = Counter(s.kind for s in secs)
+    assert kinds.get("abstract", 0) == 1, dict(kinds)
+    assert kinds.get("references", 0) == 1, dict(kinds)
+    labels = [s.label for s in secs]
+    for want in ("1 Introduction", "2 Citation recommendation",
+                 "3 Comparison of citation recommendation",
+                 "4 Data sets for citation recommendation",
+                 "5 Evaluation methods and challenges",
+                 "6 Potential future work", "7 Conclusions and outlook"):
+        assert any(want in l for l in labels), f"2-col springer missing {want!r}: {labels}"
+
+
+# --------------------------------------------------------------------------- #
 # Reading order
 # --------------------------------------------------------------------------- #
 def test_two_column_reading_order():

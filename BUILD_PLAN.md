@@ -235,6 +235,83 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
 > `prev_section_skip` command. 39 tests pass; live WS confirms the skip goes further
 > back. **M1.5 closed** → M2. Hard-refresh `Ctrl+Shift+R` for the JS change._
 
+### M1.6b — Enhanced section detection: un-collapse ACL / SBC bodies (skip/rollback)  _status: [x] core done · list-run suppression deferred_
+> Context: a new test PDF `test_pdfs/2-column_acl.pdf` produced **no body section
+> markers** — `detect_sections` yielded only `title / authors / abstract /
+> acknowledgments / references`, so the whole body collapsed into one "abstract"
+> section and skip/rollback could only move abstract → acknowledgments → references.
+> Root causes (confirmed on the PDFs, not guessed): (1) the template splits the
+> section *number* onto its own baseline ("1" beside "Introduction", body below),
+> so the heading glues onto its body and fails the short-heading cap; (2) the
+> numbered-heading regex accepted only *digit + space*, missing SBC's "1.
+> Introduction" (dot); (3) the 1.12x prominence gate rejected ACL/SBC headings at
+> ~1.08x.
+
+**Fix (core — components 1–4) — DONE**
+- [x] **Reading order un-glues a heading from its body** (`ingest/reading_order.py`).
+      A `_pair_join` pre-pass fuses a lone section number / label ("1", "3.2",
+      "Appendix A") with the Capitalized title on its *own baseline* → "1
+      Introduction"; the merge loop then flushes at a *numbered* heading so the
+      heading never glues onto the body below. A wrapped second heading line (a
+      short lowercase continuation, e.g. "3 …" / "approaches") does NOT end the
+      block (`_is_heading_continuation`). Keyword openers ("Abstract.",
+      "References") are left to the existing `marker` split so they stay merged
+      with their own paragraph.
+- [x] **Generalized numbered regex** (`reader/sections.py`):
+      `^(\d+(?:\.\d+)*)[.\s]+([A-Z]\S.*)$` accepts a *space or dot* after the
+      number → catches both ACL "1 Introduction" and SBC "1. Introduction"; the
+      `[A-Z]`-after-number guard still rejects "10 experiments…".
+- [x] **Two-tier prominence**: keep `_PROMINENT_MULT = 1.12` for *un-numbered*
+      headings (their only signal is weight, so body-font list items stay out),
+      add `_PROMINENT_MULT_NUMBERED ≈ 1.05` for *numbered* shapes (the number is
+      the signal, so a heading a hair above the body — ACL/SBC ~1.08x — counts,
+      while a body-font list item at exactly 1.0x does not).
+- [x] **Label guards** (`_label_ok`, applied before any shape match): must contain
+      a letter (kills a decorative "123" token a page repeats), carry no URL
+      (kills "3 http://dblp.org/…"), and a leading number ≤ 30 (kills a "2024. …"
+      reference year). The year guard lives in `_label_ok` so it covers the
+      *un-numbered* path too.
+- [x] **Region guard** (`detect_sections`): after the `References` landmark an
+      *un-numbered* section must stand out by *size* (not merely bold) — kills the
+      bold body-font reference-entry fragments (2-col Springer's "analysis and
+      publication…" etc.) while keeping a genuine size-prominent appendix
+      ("APPENDICES A …", ~1.2x body).
+- [x] **Tests** — 8 hermetic (`tests/test_sections.py`: pair-join, dot format,
+      two-tier prominence, the letter/URL/year guards, the region guard, the glued
+      boundary, an ACL-like navigation round-trip) + 4 real-PDF regressions
+      (`tests/test_reading_order.py`, skip-if-absent): ACL ≥3 body sections +
+      singleton abstract/references, SBC dotted sections, ACM + 1-col Springer
+      no-regression, 2-col Springer's 7 real sections present. **287 pass.**
+> 📝 comment: _Calibrated on the real `test_pdfs/` (gitignored; the ACL PDF is
+> local-only, so the regressions skip if absent). Before → after section counts:
+> **ACL 5 → 10** (5 body sections, the primary goal), **SBC 4 → 9**, **ACM 14
+> (unchanged, green)**, **1-col Springer 15 (unchanged, appendices kept)**,
+> **2-col Springer 16 → 49** (was already broken), **IEEE 4 (unchanged, out of
+> scope)**. The 2-col-Springer residual is ~33 *numbered list items* ("5. Citation
+> placeholders…", "1. Strict 'citation re-prediction'…") that are **structurally
+> identical** to its real subsections "2.4.1/2.4.2/2.4.3" (same font, same 2-block
+> spacing, same word count) — see the deferred items below._
+
+**Deferred (TODOs)**
+- [ ] **List-run suppression** — the 2-col-Springer residual. A numbered candidate
+      that sits in a *run* of ≥2 sibling numbered items (next block: same column,
+      small gap, similar font, incrementing numbers) is a **list**, not a section.
+      This is the **riskiest** change: a real section's next numbered neighbour is a
+      whole section away, but real *nested* subsections ("2.4.1/2.4.2/2.4.3") look
+      exactly like list items ("5/6/8/9"), so it must be guarded tightly (e.g. only
+      body-font *non-prominent* numbered items in a dense run) and validated against
+      all six `test_pdfs/`. Deferred to a follow-up; the core fix lands ACL/SBC/ACM/
+      1-col green without it.
+- [ ] **IEEE roman-numeral headings** (`2-column_ieee.pdf`: `I. INTRODUCTION /
+      II. RELATED WORK / IV. …`) — **out of scope per the user's decision**; the
+      regex accepts only arabic digits. Left as a future refinement.
+- [ ] **Heading-continuation-line handling** (partially done via
+      `_is_heading_continuation`) — a wrapped heading's second short lowercase line
+      is kept with the heading; revisit if a template wraps headings with a
+      *capitalized* continuation.
+
+---
+
 ### M2 — Figures & tables  _status: [~] C1 + C4 + C2 + M2.5 (vision + status badge) done · C3 optional_
 - [x] `ingest/figure_table.py` — **PyMuPDF** `find_tables()` (tables→grid+bbox) + `get_pixmap(clip=…)` (figures→PNG+bbox); de-dup + min-size; append FIGURE/TABLE blocks; `render_region` (M2.5)
 - [x] `reader/references.py` — detect `Fig. 3 / Figure 3 / Fig. 3a / Table 2(b) / Tbl. 2 / TABLE I`; build reference index; **`caption_target` now trims a merged caption+body block to its caption sentence(s)** (C2)

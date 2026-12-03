@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 
-from ownvoicereader.ingest.reading_order import order_lines, _MARKER_RE
+from ownvoicereader.ingest.reading_order import order_lines, _pair_join, _MARKER_RE
 from ownvoicereader.ingest.text_extractor import Line
 from ownvoicereader.model import Block, BBox, ReadingDocument
 from ownvoicereader.reader.orchestrator import (
@@ -33,6 +33,7 @@ from ownvoicereader.reader.sections import (
     detect_sections,
     is_heading,
     _body_font_size,
+    _heading_kind,
 )
 
 
@@ -452,3 +453,172 @@ def test_references_singleton_takes_first_back_matter():
     refs = [s for s in secs if s.kind == "references"]
     assert len(refs) == 1, [s.label for s in secs]
     assert refs[0].block_start == 4  # the first (real) "References" heading
+
+
+# --------------------------------------------------------------------------- #
+# ACL/SBC enhanced detection (reading-order un-gluing + two-tier prominence)
+#
+# A 2-column ACL template splits the section *number* onto its own baseline
+# ("1" beside "Introduction"), so without the fix the heading glues onto its body
+# and the whole body collapses into one "abstract" section. These pin the fix:
+# the pair-join + heading-aware flush un-glues the heading, the generalized
+# regex accepts a dot separator ("1. Introduction"), the two-tier prominence
+# catches a numbered heading a hair above the body font, the label guards reject
+# decorative / URL / year tokens, and the region guard keeps post-References
+# fragments out.
+# --------------------------------------------------------------------------- #
+def test_pair_join_un_glues_split_number_heading():
+    """ACL splits the section number onto its own baseline beside the title
+    ("1" next to "Introduction", body below). pair_join fuses them into one
+    "1 Introduction" line and the heading-aware flush keeps it separate from the
+    body paragraph — so it can open a section."""
+    lines = [
+        L(0, "1", 70.9, 593.0, 80.9, 605.0, fs=11.96),          # lone number, own baseline
+        L(0, "Introduction", 88.8, 593.0, 190.0, 605.0, fs=11.96),  # its title, same baseline
+        L(0, "Citations are essential building blocks in scientific",
+          70.9, 614.7, 320.0, 625.0, fs=10.89),                # body, below
+    ]
+    blocks = order_lines(lines, page_geometry=[(612, 792)], page_count=1)
+    texts = [b.text for b in blocks]
+    # "1" and "Introduction" are fused into one heading block …
+    heads = [t for t in texts if t.startswith("1 Introduction")]
+    assert len(heads) == 1, texts
+    # … and that heading block is separate from the body paragraph.
+    assert all("Citations are essential" not in t for t in heads), texts
+    assert any(t.startswith("Citations are essential") for t in texts), texts
+
+
+def test_pair_join_leaves_lone_number_without_title():
+    """A lone number with no same-baseline Capitalized title (a page number /
+    footnote marker) is passed through untouched."""
+    lines = [
+        L(0, "1", 70.0, 593.0, 80.0, 605.0, fs=11.96),
+        L(0, "body text that does not start capitalized", 70.0, 615.0, 320.0, 626.0, fs=10.89),
+    ]
+    joined = _pair_join(lines)
+    assert [ln.text for ln in joined] == ["1", "body text that does not start capitalized"]
+
+
+def test_dotted_numbered_heading_detected():
+    """SBC's numbered headings use a dot separator ("1. Introduction"); the
+    generalized regex accepts space OR dot, so both open sections."""
+    blocks = [
+        B("Paper Title", 0, 50, 60, fs=17),
+        B("Abstract. A short abstract here for the reader.", 0, 50, 100, fs=9),
+        B("1. Introduction", 0, 50, 140, fs=10.8),
+        B("intro body sentence one here for the reader to follow along.", 0, 50, 160, fs=9),
+        B("2. Related Work", 1, 50, 100, fs=10.8),
+        B("related work body sentence here now for the reader to hear.", 1, 50, 116, fs=9),
+        B("References", 1, 50, 140, fs=9),
+        B("Smith, J. A survey. 2020.", 1, 50, 156, fs=9),
+    ]
+    secs = detect_sections(blocks)
+    labels = [s.label for s in secs]
+    assert "1. Introduction" in labels, labels
+    assert "2. Related Work" in labels, labels
+
+
+def test_numbered_prominence_is_two_tiered():
+    """The numbered heading is accepted at a lower prominence floor than an
+    un-numbered one: a numbered heading only ~1.08x the body font (not bold) IS
+    detected; a numbered *list item* at exactly body font (not bold) is NOT; an
+    un-numbered body sentence at ~1.08x is NOT (the 1.12x gate is intact); a
+    bold numbered heading is always accepted."""
+    body_fs = 9.0
+    near = B("1. Introduction", 0, 50, 100, fs=round(9.0 * 1.08, 3))  # 9.72
+    assert is_heading(near, "1. Introduction", body_fs) is True
+    listitem = B("1. Approach A variety of methods", 0, 50, 120, fs=9.0)
+    assert is_heading(listitem, "1. Approach A variety of methods", body_fs) is False
+    unnum = B("Discussion and Conclusion", 0, 50, 140, fs=round(9.0 * 1.08, 3))
+    assert is_heading(unnum, "Discussion and Conclusion", body_fs) is False
+    bold = B("2. Method", 0, 50, 160, fs=9.0, bold=True)
+    assert is_heading(bold, "2. Method", body_fs) is True
+
+
+def test_label_guards_reject_decorative_urls_and_years():
+    """A heading label must read like a heading: an all-digit decorative token
+    ("123"), a URL footnote ("3 http://dblp.org/…"), and a reference year
+    ("2024. …", a leading number > 30) are all rejected even when bold."""
+    body_fs = 9.0
+    deco = B("123", 1, 50, 100, fs=14.9, bold=True)
+    assert is_heading(deco, "123", body_fs) is False
+    url = B("3 http://dblp.org/pers/homes", 1, 50, 120, fs=11, bold=True)
+    assert is_heading(url, "3 http://dblp.org/pers/homes", body_fs) is False
+    year = B("2024. A survey of the topic", 1, 50, 140, fs=11, bold=True)
+    assert is_heading(year, "2024. A survey of the topic", body_fs) is False
+
+
+def test_region_guard_rejects_post_references_fragments():
+    """After the References landmark an *un-numbered* section must stand out by
+    size, not merely by bold — a bold body-font reference-entry fragment is NOT a
+    section, but a later size-prominent appendix still is."""
+    blocks = [
+        B("Title", 0, 50, 60, fs=17),
+        B("Abstract. A short abstract here for the reader.", 0, 50, 100, fs=10),
+        B("1 Introduction", 0, 50, 140, fs=12, bold=True),
+        B("intro body sentence one here for the reader to follow along and hear now.", 0, 50, 160, fs=10),
+        B("intro body sentence two continues the thought stated above the heading it.", 0, 50, 180, fs=10),
+        B("References", 1, 50, 100, fs=12, bold=True),
+        B("Smith, J. A survey of the topic. 2020.", 1, 50, 120, fs=8.5),
+        B("analysis and publication prior analysis", 1, 50, 140, fs=8.5, bold=True),  # bold body-font fragment
+        B("APPENDICES A Other Metrics", 2, 50, 100, fs=12, bold=True),              # a real appendix
+    ]
+    secs = detect_sections(blocks)
+    labels = [s.label for s in secs]
+    assert not any("analysis and publication" in l for l in labels), labels
+    assert any("APPENDICES A" in l for l in labels), labels
+
+
+def test_glued_heading_block_still_opens_a_section():
+    """Even when the heading is glued to its body into one block ("1 Introduction
+    Citations are essential…"), it still opens a section at that block — the
+    detection is boundary-correct even if the label is not perfectly peeled."""
+    blocks = [
+        B("Paper Title", 0, 50, 60, fs=17),
+        B("Abstract. A short abstract here for the reader.", 0, 50, 100, fs=9),
+        B("1 Introduction Citations are essential building blocks in scientific writing",
+          0, 50, 140, fs=11, bold=True),
+        B("2 Related Work A survey of prior work and its limits",
+          0, 50, 160, fs=11, bold=True),
+        B("References", 1, 50, 100, fs=11, bold=True),
+        B("Smith, J. A survey. 2020.", 1, 50, 120, fs=9),
+    ]
+    secs = detect_sections(blocks)
+    labels = [s.label for s in secs]
+    glued = [s for s in secs if s.label.startswith("1 Introduction")]
+    assert glued and glued[0].block_start == 2, labels
+    assert any(l.startswith("2 Related Work") for l in labels), labels
+
+
+def test_acl_like_document_navigates_by_body_sections():
+    """An ACL-like document (split-number headings healed into "1 Introduction"…)
+    yields navigable body sections; next / prev / skip move by section start."""
+    blocks = [
+        B("CiteBART: A Title", 0, 50, 60, fs=17),
+        B("Authors and institutions here for the paper.", 0, 50, 100, fs=9),
+        B("Abstract. A short abstract here for the reader to follow.", 0, 50, 140, fs=10),
+        B("1 Introduction", 0, 50, 200, fs=12, bold=True),
+        B("intro body one here for the reader to hear and follow along now.", 0, 50, 220, fs=10),
+        B("2 Related Work", 1, 50, 100, fs=12, bold=True),
+        B("related work body sentence here for the reader to hear now.", 1, 50, 120, fs=10),
+        B("3 Methodology", 1, 50, 140, fs=12, bold=True),
+        B("methodology body sentence here describing the approach in detail now.", 1, 50, 160, fs=10),
+        B("References", 2, 50, 100, fs=12, bold=True),
+        B("Smith, J. A survey. 2020.", 2, 50, 120, fs=9),
+    ]
+    orch = Orchestrator(_doc_with(blocks), None)
+    labels = [s.label for s in orch.sections]
+    for lbl in ("1 Introduction", "2 Related Work", "3 Methodology"):
+        assert lbl in labels, labels
+    starts = {s.label: s.cue_start for s in orch.sections if s.kind == "section"}
+    refs_start = next(s.cue_start for s in orch.sections if s.kind == "references")
+    # forward walk: 1 Introduction -> 2 Related Work -> 3 Methodology -> References
+    orch.pos = starts["1 Introduction"]
+    assert orch.next_section() == starts["2 Related Work"]
+    assert orch.next_section() == starts["3 Methodology"]
+    assert orch.next_section() == refs_start
+    # mid-"3 Methodology": a single rollback re-hears the section start; a
+    # double-click skip lands on the *previous* section's start.
+    orch.pos = starts["3 Methodology"] + 1
+    assert orch.prev_section() == starts["3 Methodology"]
+    assert orch.prev_section_skip() == starts["2 Related Work"]

@@ -53,14 +53,27 @@ _ANNOUNCE_KINDS = frozenset(
 )
 
 # A body line's "prominent" font is this multiple of the body font size or larger.
+# Used for *un-numbered* headings, whose only signal is typographic weight, so a
+# higher floor keeps body-font lines (and body-font list items) out.
 _PROMINENT_MULT = 1.12
+# A *numbered* heading is accepted at a lower prominence floor: the section number
+# is itself the signal, so a heading that is only a hair above the body font
+# (ACL ~1.08x, SBC ~1.08x) still counts, while a body-font list item at exactly
+# 1.0x does not.
+_PROMINENT_MULT_NUMBERED = 1.05
 # A heading is short: at most this many words.
 _MAX_HEADING_WORDS = 12
+# The leading number of a section is capped: a "2024. …" / "2019. …" reference year
+# that happens to sit at a block start is not a section.
+_MAX_SECTION_NUM = 30
 
-# Numbered subsection: "3.2 Subtitle", "1.1.4 Deep".
+# Numbered subsection: "3.2 Subtitle", "1.1.4 Deep" (a dot *or* a space after the
+# number).
 _SUB_RE = re.compile(r"^(\d+\.\d+(?:\.\d+)*)[.\s]+(\S.*)?$")
-# Top-level numbered section: "1 Introduction" (number + Capitalized word).
-_SECTION_RE = re.compile(r"^(\d+)\s+([A-Z]\S.*)$")
+# Top-level numbered section: "1 Introduction" or "1. Introduction" — a *space or
+# dot* after the number, then a Capitalized word. A body sentence "10
+# experiments…" has a lowercase word after the number, so it is not a heading.
+_SECTION_RE = re.compile(r"^(\d+)[.\s]+([A-Z]\S.*)$")
 # "Appendix A …"
 _APPENDIX_RE = re.compile(r"^(appendix\s+[A-Z]\.?\s+\S.*)$")
 # A *numbered* heading label: "1 …", "3.2 …", "Appendix A …". Used to mark the
@@ -74,6 +87,42 @@ def _is_numbered_label(label: str) -> bool:
     """True if ``label`` is a numbered section/subsection (``"1 …"``, ``"3.2 …"``,
     ``"Appendix A …"``) — the shape that unambiguously marks the body."""
     return bool(_NUMBERED_RE.match(label.strip()))
+
+
+# --- Label guards (kill decorative / URL / year false positives) ------------- #
+# A heading label must *read* like a heading: contain a letter (so a decorative
+# "123" token a page can repeat is not a heading) and carry no URL (so a "3
+# http://dblp.org/…" footnote is not). Applied before any shape match.
+_HAS_LETTER = re.compile(r"[A-Za-z]")
+_URL_RE = re.compile(r"http|://|https")
+
+
+def _leading_section_num(num: str) -> int:
+    """The leading integer of a section number ("3.1" -> 3, "10" -> 10,
+    "2024" -> 2024), used to reject reference years like "2024. …"."""
+    m = re.match(r"\d+", num.strip())
+    return int(m.group(0)) if m else 0
+
+
+def _label_ok(text: str) -> bool:
+    """True if ``text`` reads like a heading label. Applied before any shape
+    match, so the guards reject false positives on *every* path:
+
+      * must contain a letter — a decorative "123" token a page can repeat is not
+        a heading;
+      * must carry no URL — a "3 http://dblp.org/…" footnote is not a heading;
+      * a leading number beyond the sensible section range (a reference year,
+        "2024. …") is not a heading — this also covers the *un-numbered* path,
+        where a bold short "2024. A survey…" block would otherwise be accepted.
+    """
+    t = text.strip()
+    if not _HAS_LETTER.search(t):
+        return False
+    if _URL_RE.search(t):
+        return False
+    if _leading_section_num(t) > _MAX_SECTION_NUM:
+        return False
+    return True
 
 
 # --------------------------------------------------------------------------- #
@@ -216,11 +265,16 @@ def _heading_kind(block: Block, text: str, body_fs: float,
     Returns ``(kind, label)`` for a heading, else ``None`` (the block is ordinary
     body prose that belongs to the current section).
 
-    A numbered / un-numbered *body* heading must be **prominent or bold** — a
-    small-font "2 Méroué et al." running header matches the numbered shape but is
-    body-sized, so it must NOT count. Front-matter / back-matter landmarks
-    (Abstract / Keywords / CCS / References / Acknowledgments) are recognized by
-    keyword alone, since they are unambiguous.
+    A *body* heading must stand out. A **numbered** heading (a section number is
+    the signal) is accepted when **bold or at the lower numbered prominence
+    floor** (~1.05x body), so a heading only a hair above the body still counts
+    (ACL/SBC ~1.08x) but a body-font list item at exactly 1.0x does not. An
+    **un-numbered** heading must be **bold or prominent** at the higher 1.12x
+    floor (its only signal is typographic weight), so a body-sized "2 Méroué et
+    al." running header does NOT count. A label must also *read* like a heading
+    (a letter, no URL — kills a decorative "123" token and a footnote URL).
+    Front-matter / back-matter landmarks (Abstract / Keywords / CCS / References /
+    Acknowledgments) are recognized by keyword alone, since they are unambiguous.
 
     ``allow_prominent`` gates the *prominent-but-unnumbered* rule: in the front
     matter (page 0, before the abstract) author names are set in a larger face and
@@ -229,8 +283,23 @@ def _heading_kind(block: Block, text: str, body_fs: float,
     """
     low = text.lower().strip()
     words = len(text.split())
+    # Two prominence tiers. The higher 1.12x floor (``standout``) is for
+    # *un-numbered* headings, whose only signal is typographic weight, so a
+    # body-font line (and a body-font list item at exactly 1.0x) stays out. A
+    # *numbered* heading is accepted at the lower numbered floor: the section
+    # number is itself the signal, so a heading only a hair above the body
+    # (ACL/SBC ~1.08x) counts without admitting a body-font list item.
     prominent = body_fs > 0 and block.font_size >= body_fs * _PROMINENT_MULT
+    numbered_prominent = (body_fs > 0
+                          and block.font_size >= body_fs * _PROMINENT_MULT_NUMBERED)
     standout = block.is_bold or prominent
+    numbered_stands_out = block.is_bold or numbered_prominent
+
+    # A heading label must read like a heading (a letter, no URL) — kills a
+    # decorative "123" token and a "3 http://dblp.org/…" footnote before any
+    # shape match.
+    if not _label_ok(text):
+        return None
 
     # Back-matter / front-matter landmarks by *heading shape* (M1.6): so a body
     # sentence "references citation contexts…" is not mistaken for the References
@@ -245,21 +314,22 @@ def _heading_kind(block: Block, text: str, body_fs: float,
         return KIND_REFERENCES, "References"
 
     # Numbered subsection "3.2 Subtitle" / top-level "1 Introduction" / "Appendix A".
-    # Require prominence/bold so small-font running headers are excluded; these
-    # numbered shapes are unambiguous even in the front matter.
+    # A *numbered* shape needs the lower numbered floor (the number is the signal);
+    # it still rejects a body-font list item at exactly 1.0x. The appendix label is
+    # un-numbered (a letter, not a digit), so it keeps the higher ``standout`` floor.
     m = _SUB_RE.match(text)
-    if m and words <= _MAX_HEADING_WORDS and standout:
+    if m and words <= _MAX_HEADING_WORDS and numbered_stands_out:
         return KIND_SUBSECTION, text
     if _APPENDIX_RE.match(text) and words <= _MAX_HEADING_WORDS and standout:
         return KIND_SECTION, text
     m = _SECTION_RE.match(text)
-    if m and words <= _MAX_HEADING_WORDS and standout:
+    if m and words <= _MAX_HEADING_WORDS and numbered_stands_out:
         return KIND_SECTION, text
 
-    # A prominent or bold *short* block that isn't front matter: a section name
-    # set in a larger/bold face (e.g. "Introduction", "Related Work"). Only
-    # outside the front matter, so author names (a larger face on page 0) are
-    # not flagged as sections.
+    # A prominent or bold *short* block that isn't front matter: an *un-numbered*
+    # section name set in a larger/bold face (e.g. "Introduction", "Related
+    # Work"). Only outside the front matter, so author names (a larger face on
+    # page 0) are not flagged as sections.
     if (
         allow_prominent
         and words <= 10
@@ -319,6 +389,7 @@ def detect_sections(blocks: list[Block]) -> list[Section]:
     sections: list[Section] = []
     seen_abstract = False
     seen_numbered_section = False
+    refs = False  # the References landmark has opened: back matter begins
     authors_started = False
     # Front/back-matter kinds that have already opened — they are singletons, so a
     # later echo (a "References:" table header, a duplicate "Abstract") is body
@@ -374,6 +445,7 @@ def detect_sections(blocks: list[Block]) -> list[Section]:
             if opener == "references" and "references" not in taken and i >= half:
                 new_section(i, KIND_REFERENCES, "References")
                 taken.add("references")
+                refs = True
                 continue
             if opener == "acknowledgments" and "acknowledgments" not in taken:
                 new_section(i, KIND_ACKS, "Acknowledgments")
@@ -398,6 +470,17 @@ def detect_sections(blocks: list[Block]) -> list[Section]:
         hb = _heading_kind(block, text, body_fs, allow_prominent=allow_prominent)
         if hb is not None:
             kind, label = hb
+            # Region guard (back matter): after the References landmark an
+            # *un-numbered* section must stand out by *size*, not merely by bold —
+            # a bold body-font reference-entry fragment otherwise masquerades as a
+            # section (the 2-col-springer "analysis and publication…" /
+            # "Appl. Ling. 25(1)…" fragments, all ~8.5pt bold). Numbered / appendix
+            # headings and size-prominent headings (a later "APPENDICES A …", ~1.2x
+            # body) still pass, so a genuine post-References appendix is kept.
+            if (refs and kind in (KIND_SECTION, KIND_SUBSECTION)
+                    and not _is_numbered_label(label)
+                    and not (body_fs > 0 and block.font_size >= body_fs * _PROMINENT_MULT)):
+                continue
             new_section(i, kind, label)
             if kind in (KIND_SECTION, KIND_SUBSECTION) and _is_numbered_label(label):
                 seen_numbered_section = True
