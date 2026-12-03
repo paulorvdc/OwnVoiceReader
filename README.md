@@ -19,6 +19,7 @@ open a PDF directly — that path exists for headless / CI use
 
 ---
 
+### Current UI with the dark high contrast theme:
 ![OwnVoiceReader — User Interface reading a paper and explaining a Figure](docs/imgs/OwnVoiceReader-dark-UI.png)
 
 ---
