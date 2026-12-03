@@ -19,6 +19,10 @@ open a PDF directly — that path exists for headless / CI use
 
 ---
 
+![OwnVoiceReader — User Interface reading a paper and explaining a Figure](docs/imgs/OwnVoiceReader-dark-UI.png)
+
+---
+
 ## Status
 
 **OwnVoiceReader is at `v0.3.1` — the initial build plan (M0–M6) is complete**
