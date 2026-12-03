@@ -113,6 +113,23 @@ def test_piper_uses_file_output_not_stdout(monkeypatch, tmp_path):
     assert result[:4] == b"RIFF"
 
 
+def test_piper_cli_imports_from_piper_tts():
+    """Regression guard (v0.3.1): the frozen entry runs Piper's CLI from
+    piper_tts.__main__ — the location piper-tts 1.9.0 (Dec 2026) moved it to when
+    it renamed the package piper -> piper_tts (a collision with libratbag/piper).
+    The old piper.__main__ no longer exists, so a frozen build that kept that path
+    crashed with "No module named 'piper.__main__'" (the smoke_tts.py failure);
+    pyproject pins piper-tts>=1.9, so the new location is guaranteed. Model-free
+    (no synthesis); skips cleanly where piper-tts is not installed."""
+    try:
+        from piper_tts.__main__ import main
+    except ModuleNotFoundError:
+        pytest.skip("piper-tts (>=1.9, the piper_tts package) not installed in this env")
+    assert callable(main)
+    assert main.__module__ == "piper_tts.__main__"
+
+
+
 # --------------------------------------------------------------------------- #
 # M6 Phase 2: the bundled default voice, copied on first run
 # --------------------------------------------------------------------------- #

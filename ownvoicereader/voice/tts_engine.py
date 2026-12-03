@@ -54,6 +54,13 @@ DEFAULT_VOICE = "en_US-lessac-medium"
 PIPER_SENTINEL = "--__ov_piper"
 
 
+# The frozen entry (packaging/ownvoicereader_entry.py) runs Piper's own CLI in its
+# Piper mode via `from piper_tts.__main__ import main`. piper-tts 1.9.0 (Dec 2026)
+# renamed the package piper -> piper_tts (a collision with libratbag/piper) and moved
+# the CLI there; pyproject pins piper-tts>=1.9, so that location is guaranteed and no
+# legacy piper.__main__ fallback is needed.
+
+
 # --------------------------------------------------------------------------- #
 # Audio helpers
 # --------------------------------------------------------------------------- #

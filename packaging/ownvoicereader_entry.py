@@ -39,7 +39,10 @@ def run() -> int:
     # tts_engine.PiperEngine drives it). No window, no server — just synthesize.
     if PIPER_SENTINEL in argv:
         argv = [a for a in argv if a != PIPER_SENTINEL]
-        from piper.__main__ import main as piper_main
+        # Run Piper's own CLI. piper-tts >=1.9 (pinned in pyproject) puts it at
+        # piper_tts.__main__ — 1.9.0's rename moved it off the legacy piper.__main__,
+        # which no longer exists.
+        from piper_tts.__main__ import main as piper_main
         # Piper keys its log line off argv[0]; present it as "piper" for a clean log.
         sys.argv = ["piper", *argv]
         return piper_main()

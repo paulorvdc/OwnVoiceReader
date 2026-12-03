@@ -55,13 +55,16 @@ APP_VERSION = _pm.group(1) if _pm else "0.0.0"
 CONSOLE = os.environ.get("OV_CONSOLE", "1") == "1"
 
 # The C-extension / heavy deps that PyInstaller's static analysis can't see fully —
-# their native libs + in-package models must be collected wholesale. "piper" is
+# their native libs + in-package models must be collected wholesale. "piper_tts" is
 # here because the single binary runs Piper's own CLI in its Piper mode (self-exec),
-# so Piper + onnxruntime must be inside this one executable.
+# so Piper + onnxruntime must be inside this one executable. piper-tts 1.9.0 (Dec
+# 2026) renamed the package piper -> piper_tts (a collision with libratbag/piper), so
+# the real code (the .so + espeak-ng data + __main__) lives under piper_tts/; the pin
+# (piper-tts>=1.9 in pyproject) guarantees that layout, so only piper_tts is collected.
 HEAVY = [
     "pymupdf", "pydantic_core", "yaml", "uvicorn",
     "rapidocr", "onnxruntime", "cv2", "numpy",
-    "ollama", "piper", "PySide6", "qtpy", "webview",
+    "ollama", "piper_tts", "PySide6", "qtpy", "webview",
     "fastapi", "starlette", "pydantic", "websockets", "python_multipart",
 ]
 
@@ -179,7 +182,7 @@ a = Analysis(
     pathex=[REPO],
     binaries=all_binaries,
     datas=all_datas + APP_DATAS,
-    hiddenimports=all_hidden + APP_MODULES + ["piper", "piper.__main__", "onnxruntime"],
+    hiddenimports=all_hidden + APP_MODULES + ["piper_tts", "piper_tts.__main__", "onnxruntime"],
     hookspath=[],
     runtime_hooks=[],
     excludes=[],

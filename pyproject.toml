@@ -36,7 +36,11 @@ dependencies = [
     "pydantic-settings>=2.5",
     "websockets>=12",
     "python-multipart>=0.0.9",
-    "piper-tts>=1.2",
+    # piper-tts is the local TTS engine. Pinned to 1.9+ because 1.9.0 (Dec 2026)
+    # renamed the importable package piper -> piper_tts (a collision with the
+    # unrelated libratbag/piper) and moved the CLI to piper_tts.__main__, which the
+    # frozen entry imports directly (packaging/ownvoicereader_entry.py).
+    "piper-tts>=1.9",
     # M4: the config file (~/.ownvoicereader/config.yaml) is written/read by the
     # "Save settings" button and the layering (defaults -> yaml -> env -> CLI).
     "pyyaml>=6",
