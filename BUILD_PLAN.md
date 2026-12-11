@@ -506,7 +506,7 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
   - _✅ **C7 done.** One minimalist icon pack — **Phosphor (regular weight)**, vendored **offline** (`viewer/vendor/phosphor/Phosphor.woff2` + a trimmed `phosphor.css` with only the ~18 glyphs used; follows the existing pdfjs-vendoring pattern, no CDN/network). Every control now uses the same family: the **header** (☰ settings, the 📄↔📖 cycler, and the theme toggle — sun / moon / palette), the **footer** (page-nav, zoom, and the reading transport, all **uniform square `.icon-btn`s**), and the **settings** (⟳ refresh + 💾 save glyphs). The **PDF opens fit-to-width by default** (was a fixed 110%); the "Fit" button + `f` key re-fit. Buttons that sit next to each other are now **uniform**, and the **local-only toggle moved *into* the vision group** with a full-contrast label so it matches that block's style. The dynamic icons (theme, the PDF/reading cycler, play/pause) swap via a small `innerHTML` helper, and two status strings that used a literal ▶ glyph were de-staled to words. Viewer-only — no new tests; full suite still **206**._
 > 📝 comment:
 
-### M6 — Packaging (later, post-v1)  _status: [~] hardening + window host + voice + installers/CI done · first runner run pending_
+### M6 — Packaging (later, post-v1)  _status: [x] hardening + window host + voice + installers/CI done · ready_
 > **Hardening first, then the binary.** The old *Hardening* milestone was folded
 > here: its pending items lead the packaging work. The two already-decided items are
 > not carried as tasks — graceful LLM-down / TTS-down degradation already shipped with
@@ -610,6 +610,52 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
 > 📝 comment: A12 (`--auto --no-browser` headless polish) was **scrapped** as a
 > planning item — the existing `--auto` / `_run_headless` code + its tests stay;
 > the headless path remains functional, it's just no longer an M6 task.
+
+### M7 — Usage improvements for Vision and settings _status: [ ] guarantee full explantation; add button to trigger redo of vision; add option to collapse settings bar at any moment for more paper space. not started_
+- [ ] **guarantee full explanation** by using as many cues as required for a given figure or table explanation. specially important when bigger VLMs are used.
+- [ ] **button to re-generate figure and table explanation** the button should be a large rectangle under the VLM option in the settings bar. it should also show the status of the VLM explanation (i.e. not available (red); running (yellow); and generated (green)). when red or green it can be clicked to trigger a explanation generation with the selected models like on PDF load. when running it can't be retriggered to avoid unfinished VLM calls conflicts.
+- [ ] **collapse settings anytime** by making the burger menu button that shows when screen is not wide always available to allow more space for the PDF in medium screens.
+
+### M8 - Qwen-TTS as a second option for the TTS engine _status: []. not started_
+- [ ] add Qwen-TTS as an optional TTS engine, respecting the following:
+  - Qwen-TTS is a heavier TTS model so it should have a warning next to it in the menu;
+  - package the required pypi library (i.e. qwen-tts) but download the required model on first use;
+  - add `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` which can accept natural language instructions to customize reading style and `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` as a smaller model option that does not change voice behavior after an instruct;
+  - the following snippet shows how to use the model, but the plan to integrate it to OwnVoiceReader's pipeline with minimal changes is still pending:
+    - ```python
+      import torch
+      import soundfile as sf
+      from qwen_tts import Qwen3TTSModel
+
+      # Load the model
+      model = Qwen3TTSModel.from_pretrained(
+          "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+      )
+
+      # Custom Voice Generation
+      wavs, sr = model.generate_custom_voice(
+          text="Abstract. Knowledge Graphs (KGs) enable the integration of data across multiple domains and data types, supporting human interpretability, machine processing, and distributed data access.",
+          language="English",
+          speaker="Aiden",
+          instruct="speak in a calm and clear academic tone",
+      )
+      sf.write("output.wav", wavs[0], sr)
+      ```
+    - a `speaker` is required and the options should be given in a drop box containing `Speaker (Native language)` whenever Qwen-TTS is selected:
+      - | Speaker | Voice Description  |  Native language |
+        | --- | --- | --- |
+        | Vivian | Bright, slightly edgy young female voice. | Chinese |
+        | Serena | Warm, gentle young female voice. | Chinese |
+        | Uncle_Fu | Seasoned male voice with a low, mellow timbre. | Chinese |
+        | Dylan | Youthful Beijing male voice with a clear, natural timbre. | Chinese (Beijing Dialect) |
+        | Eric | Lively Chengdu male voice with a slightly husky brightness. | Chinese (Sichuan Dialect) |
+        | Ryan | Dynamic male voice with strong rhythmic drive. | English |
+        | Aiden | Sunny American male voice with a clear midrange. | English |
+        | Ono_Anna | Playful Japanese female voice with a light, nimble timbre. | Japanese |
+        | Sohee | Warm Korean female voice with rich emotion. | Korean |
+    - the `instruct` should then be a short natural language description of the tone and have `speak in a calm and clear academic tone` as default and appearing as such in a rectangular text box in the UI and the remaining descritptions in the docs pointing to the original repo (https://github.com/QwenLM/Qwen3-TTS)
+    - `language` should follow the desired one for the text (only english supported for now but multi-lingual coming in the future)
+
 
 ---
 
