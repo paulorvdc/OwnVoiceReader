@@ -216,6 +216,75 @@ def test_null_client_set_host_is_noop():
 
 
 # --------------------------------------------------------------------------- #
+# M7: thinking is OFF for every VLM call — a hybrid model (e.g. Qwen3) would
+# otherwise spend inference time reasoning before a short spoken answer, and
+# the server ignores the parameter for models that don't think. Hermetic: a
+# fake handle stands in for the library, so no Ollama process is needed.
+# --------------------------------------------------------------------------- #
+class _ChatHandleWithThink:
+    """A fake handle mirroring the installed library: ``chat()`` has a ``think``
+    parameter; records every call."""
+
+    def __init__(self):
+        self.calls = []
+
+    def chat(self, model, messages, stream=False, keep_alive=None,
+             options=None, think=None):
+        self.calls.append({"model": model, "think": think})
+        resp = SimpleNamespace()
+        resp.message = SimpleNamespace(content="ok")
+        resp.done = True
+        return resp
+
+
+class _ChatHandleOldLib:
+    """A fake handle mirroring an *older* library: ``chat()`` has no ``think``
+    parameter (passing it anyway would be a ``TypeError``)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def chat(self, model, messages, stream=False, keep_alive=None,
+             options=None):
+        self.calls.append({"model": model})
+        resp = SimpleNamespace()
+        resp.message = SimpleNamespace(content="ok")
+        resp.done = True
+        return resp
+
+
+def test_chat_turns_thinking_off():
+    client = OllamaClient(model="qwen3.5:9b")
+    handle = _ChatHandleWithThink()
+    client._client = handle
+    out = client.chat(messages=[{"role": "user", "content": "hi"}])
+    assert out == "ok"
+    assert handle.calls == [{"model": "qwen3.5:9b", "think": False}]
+
+
+def test_describe_turns_thinking_off():
+    # The vision path (figure/table descriptions) is the same call.
+    client = OllamaClient(model="lfm3-vl:2b")
+    handle = _ChatHandleWithThink()
+    client._client = handle
+    out = client.describe(b"png-bytes", "describe this")
+    assert out == "ok"
+    assert handle.calls[0]["think"] is False
+
+
+def test_chat_older_library_without_think_still_works():
+    # An older `ollama` library has no `think` parameter — the client detects
+    # that and omits it rather than raising TypeError (which would silently
+    # degrade vision to the A2 base).
+    client = OllamaClient(model="lfm3-vl:2b")
+    handle = _ChatHandleOldLib()
+    client._client = handle
+    out = client.chat(messages=[{"role": "user", "content": "hi"}])
+    assert out == "ok"
+    assert handle.calls == [{"model": "lfm3-vl:2b"}]
+
+
+# --------------------------------------------------------------------------- #
 # Integration — a live Ollama server (skipped when none is reachable)
 # --------------------------------------------------------------------------- #
 def _server_reachable() -> bool:

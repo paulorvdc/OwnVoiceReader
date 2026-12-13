@@ -611,10 +611,68 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
 > planning item — the existing `--auto` / `_run_headless` code + its tests stay;
 > the headless path remains functional, it's just no longer an M6 task.
 
-### M7 — Usage improvements for Vision and settings _status: [ ] guarantee full explantation; add button to trigger redo of vision; add option to collapse settings bar at any moment for more paper space. not started_
-- [ ] **guarantee full explanation** by using as many cues as required for a given figure or table explanation. specially important when bigger VLMs are used.
-- [ ] **button to re-generate figure and table explanation** the button should be a large rectangle under the VLM option in the settings bar. it should also show the status of the VLM explanation (i.e. not available (red); running (yellow); and generated (green)). when red or green it can be clicked to trigger a explanation generation with the selected models like on PDF load. when running it can't be retriggered to avoid unfinished VLM calls conflicts.
-- [ ] **collapse settings anytime** by making the burger menu button that shows when screen is not wide always available to allow more space for the PDF in medium screens.
+### M7 — Usage improvements for Vision and settings _status: [x] done 2026-12-13 · awaiting your manual check · **not committed**_
+- [x] **guarantee full explanation** by using as many cues as required for a given figure or table explanation. specially important when bigger VLMs are used.
+- [x] **button to re-generate figure and table explanation** the button should be a large rectangle under the VLM option in the settings bar. it should also show the status of the VLM explanation (i.e. not available (red); running (yellow); and generated (green)). when red or green it can be clicked to trigger a explanation generation with the selected models like on PDF load. when running it can't be retriggered to avoid unfinished VLM calls conflicts.
+- [x] **collapse settings anytime** by making the burger menu button that shows when screen is not wide always available to allow more space for the PDF in medium screens.
+> 📝 comment: _**M7 done 2026-12-13 — awaiting your manual check; NOT committed.**_
+>
+> _**1. Full explanation (the cap is gone).** The single truncation point was
+> `_VISION_MAX_CHARS = 280` in `reader/timeline.py::_clean_vision` — the
+> multi-cue split in `emit_next` was already unbounded (TTS-sized chunks, as
+> many as needed), so removing the cap is the whole fix: a description is now
+> spoken **in full**, however long the VLM's answer (bigger models write fuller
+> ones). The tidying is kept (whitespace collapse, self-reference lead-in strip,
+> first-word lower-case); **prompts untouched** (your call — the guarantee is
+> about what the model produces, not how much it is asked for)._
+>
+> _**2. Re-generate button + lifecycle.** `#regen-vision` — a large full-width
+> rectangle under the VLM options (below local-only), with a status dot on the
+> same --ok/--warn/--err vars as the badges: **red** = not available, **yellow** =
+> running, **green** = generated (+ the filled/total count). Clickable when red
+> or green (it triggers a run with the **currently selected** model, like a PDF
+> load); **disabled while running** — and the guard is server-side too:
+> `Orchestrator.regenerate_vision()` is a **no-op while a run is in flight**, so
+> two VLM batches can never conflict. The orchestrator now tracks the precompute
+> lifecycle (`vision_status()` → {state, filled, total}), which rides on every
+> `state`/`hello` frame (a reconnect resyncs it); a new `regenerate_vision` WS
+> command replies with a `vision_explain` frame immediately **and again when the
+> background run finishes** (thread-safe push via `run_coroutine_threadsafe`), so
+> the button turns yellow→green live, no reload. When red, a click re-probes the
+> client first (`refresh()`), so *start Ollama → click* turns it green; a failed
+> re-run keeps the previous description (precompute only overwrites on a non-empty
+> answer). Items already spoken are unaffected (pre-cut chunks) — new descriptions
+> apply to upcoming references, the same scope note as M4's model switch._
+>
+> _**3. Collapse settings anytime.** `#burger` is **always visible** now: on a
+> wide window (≥1081px) it collapses/expands the settings card
+> (`#reader.settings-collapsed #settings { display: none }` — the PDF expands into
+> the freed ~420px, so a medium screen gains paper room); at ≤1080px it drives the
+> existing ☰ overlay as before. One mode-aware handler (`matchMedia` on the same
+> breakpoint the CSS uses); the two classes are inert outside their own range, so
+> resizing across the breakpoint never conflicts._
+>
+> _**4. VLM thinking off (same session).** Every VLM call now asks Ollama for
+> `think=False` (`llm/client.py::_chat_sync`) — a hybrid model (e.g. the
+> configured `qwen3.5:9b`) no longer spends inference time reasoning before a
+> short spoken answer; the server **ignores** the parameter for models that don't
+> think (verified harmless on `lfm3-vl:2b`, 0.40.18 server). It is passed only
+> when the installed `ollama` library supports it (a signature inspection — an
+> older library would raise `TypeError`, which a failed describe swallows, so it
+> would *silently* degrade vision to the A2 base). +3 hermetic tests; the live
+> integration tests exercise the path against the running Ollama._
+>
+> _**Verification:** +12 hermetic tests in `tests/test_m7.py` (no-truncation
+> composition; the full description spoken cue-by-cue, word-for-word; the
+> lifecycle running→done + counts; the in-flight guard; re-generation with the
+> selected model; the notify hook; the WS hello/regenerate/reply+push frames)
+> **+3 for the think-off follow-up** → **303 pass**. `transport.js` esprima-clean.
+> The M4 `set_ollama_host` WS test was made frame-order-independent (the new push
+> frame can interleave — the viewer keys off frame *type*, not order). **Live
+> smoke** (real uvicorn + your Ollama): loaded the ACM paper → hello `running
+> 0/4` → pushed `done 1/4` (the configured `qwen3.5:9b` is not vision-capable for
+> 3 of the 4 — the graceful A2 fallback, by design); the `regenerate_vision`
+> reply verified over a real socket._
 
 ### M8 - Qwen-TTS as a second option for the TTS engine _status: []. not started_
 - [ ] add Qwen-TTS as an optional TTS engine, respecting the following:

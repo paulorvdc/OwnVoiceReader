@@ -10,6 +10,9 @@ Server -> browser  (text JSON frames, then a binary WAV frame per cue)
     <BINARY>                                   # the WAV bytes for that cue
     {type:"end"}                               # reading finished
     {type:"state",  ...}                       # after a control action (UI sync)
+    {type:"vision_explain", state, filled, total}  # M7: the vision re-generate
+         lifecycle — replied to `regenerate_vision` and pushed again (from the
+         background thread) when the run finishes, so the button updates live.
     {type:"notice"/"error", text}              # engine-level messages
 
 Browser -> server  (text JSON frames)
@@ -30,6 +33,11 @@ Browser -> server  (text JSON frames)
      {cmd:"set_ollama_host", host}  point the shared vision client at a different
          Ollama server (M4: the "Refresh models" button); a `vision` reply carries
          the fresh {available, model, models, host} so the picker + badge refresh.
+     {cmd:"regenerate_vision"}  M7: re-run the vision precompute for the open
+         document (the settings bar's re-generate button) with the currently
+         selected model; a `vision_explain` frame replies immediately and again
+         when the background run finishes (a run already in flight is not
+         retriggered, so two VLM batches never conflict).
     {cmd:"status"}   request the current playback status
 
     A `state` frame now also carries the current `section` ({index,label,kind,
@@ -84,10 +92,12 @@ async def _produce_and_send(ws: WebSocket, orch: Orchestrator) -> None:
         await ws.send_bytes(audio)
 
 
-def _make_orchestrator(state) -> Orchestrator:
+def _make_orchestrator(state, vision_notify=None) -> Orchestrator:
     """Build a per-connection orchestrator over the shared document + TTS, with
     the shared vision client (M2.5) so figure/table explanations are enhanced in
-    the background when a vision model is available."""
+    the background when a vision model is available. ``vision_notify`` (M7) is
+    the hook the orchestrator calls — from its worker thread — when a precompute
+    run finishes, so the stream can push the fresh status to the viewer."""
     tts = get_tts_engine(state)
     doc = state.document
     if doc is None:
@@ -96,7 +106,8 @@ def _make_orchestrator(state) -> Orchestrator:
         from ..model import ReadingDocument
 
         doc = ReadingDocument()
-    return Orchestrator(doc, tts, state.config, llm=get_llm_client(state))
+    return Orchestrator(doc, tts, state.config, llm=get_llm_client(state),
+                        vision_notify=vision_notify)
 
 
 def build_stream_router(state) -> APIRouter:
@@ -107,9 +118,26 @@ def build_stream_router(state) -> APIRouter:
         await websocket.accept()
         log.info("viewer connected over /ws")
         orch: Orchestrator | None = None
+        loop = asyncio.get_running_loop()
+
+        def _push_vision(st: dict) -> None:
+            """M7: the background precompute finished — push its status to this
+            viewer without a reload. Runs on the *worker* thread, so it only
+            marshals the send onto the event loop; a socket that closed in the
+            race simply drops the frame (the next `hello` resyncs the button)."""
+            async def _send() -> None:
+                try:
+                    await websocket.send_json({"type": "vision_explain", **st})
+                except Exception:  # the socket may already be gone
+                    pass
+            try:
+                asyncio.run_coroutine_threadsafe(_send(), loop)
+            except RuntimeError:  # the loop is already closing
+                pass
+
         try:
             # Handshake: what document / voice / vision / how many cues we have.
-            orch = _make_orchestrator(state)
+            orch = _make_orchestrator(state, vision_notify=_push_vision)
             from .api import _vision_info, _voice_info
 
             # The vision badge is *probed* (a fresh reachability check, run in a
@@ -140,7 +168,7 @@ def build_stream_router(state) -> APIRouter:
                     continue
                 cmd = msg.get("cmd", "")
                 if orch is None:
-                    orch = _make_orchestrator(state)
+                    orch = _make_orchestrator(state, vision_notify=_push_vision)
 
                 if cmd == "start" or cmd == "resume":
                     # State-only: the viewer pulls each cue with `continue`, so a
@@ -237,6 +265,15 @@ def build_stream_router(state) -> APIRouter:
                         "vision": vision,
                         "host": vision.get("host"),
                     })
+                elif cmd == "regenerate_vision":
+                    # M7: the re-generate button — re-run the vision precompute
+                    # for the open document with the *currently selected* model.
+                    # A run already in flight is not retriggered (the reply
+                    # carries its status instead), so two VLM batches never
+                    # conflict; the completion is pushed as another
+                    # `vision_explain` frame when the background run finishes.
+                    st = orch.regenerate_vision()
+                    await websocket.send_json({"type": "vision_explain", **st})
                 elif cmd == "status":
                     await websocket.send_json({"type": "state", **orch.status()})
                 else:

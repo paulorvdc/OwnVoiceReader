@@ -179,6 +179,24 @@
        group's control style, with a full-contrast label for the low-vision target. */
     .set-group .chk.local { color: var(--fg); font-weight: 600; margin-top: 12px; }
     .set-group .chk.local input { width: 18px; height: 18px; accent-color: var(--accent); }
+    /* M7: the re-generate explanations button — a large full-width rectangle
+       under the VLM options, with a status dot: red = not available, yellow =
+       running, green = generated. Disabled while a run is in flight (no
+       conflicting VLM calls); clickable otherwise. The dot + count ride on the
+       same --ok/--warn/--err vars the status badges use, so they read in every
+       theme. */
+    .regen-btn {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; margin-top: 12px; padding: 10px 12px;
+      font-size: 15px; font-weight: 600;
+    }
+    .regen-btn .st-dot {
+      width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto;
+      background: var(--err);
+    }
+    .regen-btn .st-dot.st-run { background: var(--warn); }
+    .regen-btn .st-dot.st-done { background: var(--ok); }
+    .regen-btn .st-count { color: var(--fg-dim); font-weight: 400; font-size: 13px; }
     /* M5 C7: "Save settings" pairs a Phosphor glyph with a word, so it sizes to
        its text and matches the rest of the settings controls. */
     #save-settings { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; padding: 4px 10px; }
@@ -238,11 +256,21 @@
     .drop-sm .drop-sub { margin: 0 0 8px; font-size: 15px; }
     .drop-sm button { width: 100%; }
 
-    /* Header toggles: ☰ (settings overlay, far LEFT via order:-1) + the single
-       📄/📖 panel cycler (CENTRALISED, like the theme button). Both hidden on wide
-       screens; each appears only when its panel auto-collapses on a narrow window. */
-    #burger { display: none; order: -1; }
+    /* Header toggles: ☰ (settings collapse, far LEFT via order:-1) + the single
+       📄/📖 panel cycler (CENTRALISED, like the theme button). M7: the ☰ is
+       ALWAYS available — on a wide window it collapses/expands the settings
+       card away (the PDF expands into the freed space); at ≤1080px it drives
+       the settings overlay as before. Only the cycler stays hidden until its
+       panels auto-collapse on a narrow window. */
+    #burger { display: inline-flex; order: -1; }
     #panel-toggle { display: none; }
+    /* M7: on a wide window the ☰ collapses the settings card at any moment (a
+       medium screen gains PDF space). The class is inert at ≤1080px, where the
+       overlay rules below own the ☰ — so resizing across the breakpoint never
+       conflicts. */
+    @media (min-width: 1081px) {
+      #reader.settings-collapsed #settings { display: none; }
+    }
 
     /* M5 C3/C4: the "now reading" panel is a lyrics-style follow-along transcript
        (Apple-Music style) — the cue being heard is enlarged + high-contrast in the
@@ -336,7 +364,6 @@
         box-shadow: 4px 0 24px rgba(0, 0, 0, 0.3);
       }
       #reader.settings-open #settings { transform: translateX(0); }
-      #burger { display: inline-block; }
     }
     @media (max-width: 900px) {
       /* the PDF collapses last; the now-reading stays and takes the full width.
@@ -396,7 +423,7 @@
     </span>
     <span class="subtitle">your model, your voice, your machine</span>
     <div class="doc-info" id="doc-info"></div>
-    <button id="burger" class="theme-btn" title="Settings panel" aria-label="Toggle settings panel"><i class="ph ph-list"></i></button>
+    <button id="burger" class="theme-btn" title="Show / hide the settings panel" aria-label="Show or hide the settings panel"><i class="ph ph-list"></i></button>
     <button id="panel-toggle" class="theme-btn" title="Switch between the PDF page and the 'now reading' panel" aria-label="Toggle PDF / reading panel"><i class="ph ph-book-open"></i></button>
     <button id="theme-btn" class="theme-btn" title="Theme (light / dark / Dracula)" aria-label="Cycle theme"><i class="ph ph-sun"></i></button>
   </header>
@@ -461,6 +488,19 @@
           <label class="chk local" title="Forbid any cloud egress (local-only — the default)">
             <input type="checkbox" id="local-only-chk" checked> local-only
           </label>
+          <!-- M7: the re-generate button — a large rectangle under the VLM options
+               whose status dot shows the explanation lifecycle: red = not
+               available, yellow = running, green = generated (with the
+               filled/total count). Clickable when red or green (it triggers a
+               run with the selected model, like a PDF load); disabled while a
+               run is in flight, so two VLM batches never conflict. -->
+          <button id="regen-vision" class="regen-btn"
+                  title="Re-generate the figure/table explanations with the selected model"
+                  disabled>
+            <span class="st-dot st-off" aria-hidden="true"></span>
+            <span>Re-generate explanations</span>
+            <span class="st-count" id="regen-count"></span>
+          </button>
         </div>
         <!-- (4) save settings -->
         <div class="set-group">

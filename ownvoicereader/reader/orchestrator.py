@@ -284,7 +284,7 @@ class Orchestrator:
     """Playback state machine over a document's cues."""
 
     def __init__(self, doc: ReadingDocument, tts: TtsEngine | None,
-                 config=None, scope=None, llm=None):
+                 config=None, scope=None, llm=None, vision_notify=None):
         self.doc = doc
         self.tts = tts
         self.config = config
@@ -322,14 +322,31 @@ class Orchestrator:
         # Spoken bookends around each explanation ("Now, a closer look…" / "Back
         # to the text."). On by default; off for a plainer read.
         self.explain_markers = True
+        # M7: the vision precompute lifecycle, surfaced to the viewer by the
+        # re-generate button's status — ``unavailable`` (red: no vision client /
+        # server unreachable) · ``running`` (yellow: a background run is in
+        # flight) · ``done`` (green: the run finished with the client reachable).
+        # ``_vision_notify`` is an optional hook the stream sets so a finished
+        # run is pushed to the viewer without a reload; it is called on the
+        # *worker* thread and must marshal to the event loop itself.
+        self._vision_state = "unavailable"
+        self._vision_filled = 0
+        self._vision_total = sum(len(v) for v in self.explain_schedule.values())
+        self._vision_thread: threading.Thread | None = None
+        self._vision_notify = vision_notify
         # M2.5: a vision LLM (if any) enhances each item's explanation in the
         # background, so by the time the reader reaches the reference the
         # description is usually ready; if not, the A2 base is spoken.
         if llm is not None:
             self._start_vision()
 
-    # --- M2.5 vision ----------------------------------------------------- #
+    # --- M2.5 / M7 vision ------------------------------------------------- #
     def _start_vision(self) -> None:
+        """Kick off the load-time vision precompute (M2.5). Same path as the M7
+        re-generate button (:meth:`regenerate_vision`)."""
+        self._run_vision()
+
+    def _run_vision(self) -> None:
         """Enhance each scheduled explanation with a vision description, in a
         background thread, so the slow LLM call never blocks the first cue.
 
@@ -339,6 +356,11 @@ class Orchestrator:
         an item is spoken with whatever is ready — the A2 base, or the vision
         description once the thread has filled it in. A failure is swallowed (the
         read continues on the base).
+
+        M7: the run is lifecycle-tracked (``_vision_state``: running → done /
+        unavailable) and hands its final status to ``_vision_notify`` (the
+        stream's push hook) when it finishes, so the viewer's re-generate button
+        updates without a reload.
         """
         import threading
 
@@ -346,17 +368,79 @@ class Orchestrator:
 
         media = link_media(self.doc.blocks)
         explainer = Explainer(self.llm, self.config)
+        self._vision_state = "running"
+        self._vision_filled = 0
 
         def _run() -> None:
+            filled = 0
             try:
-                explainer.precompute(self.explain_schedule, media, doc=self.doc)
+                filled = explainer.precompute(self.explain_schedule, media, doc=self.doc)
             except Exception:  # a vision failure must never take down the read
                 log.exception("vision precompute failed")
+            finally:
+                self._vision_filled = filled
+                # Green only while the client is still reachable; a server that
+                # went down mid-run keeps the button red (a click re-probes it).
+                self._vision_state = ("done" if self._client_available()
+                                      else "unavailable")
+                self._notify_vision()
 
         self._vision_thread = threading.Thread(
             target=_run, name="vision-precompute", daemon=True,
         )
         self._vision_thread.start()
+
+    def _client_available(self) -> bool:
+        """Best-effort reachability of the shared vision client (never raises —
+        a failed probe counts as "not available")."""
+        try:
+            return bool(self.llm is not None and self.llm.available)
+        except Exception:  # pragma: no cover - defensive
+            return False
+
+    def _notify_vision(self) -> None:
+        """Hand the final precompute status to the stream's push hook (M7). Runs
+        on the *worker* thread; the hook marshals it to the event loop itself. A
+        hook failure must never affect the read."""
+        if self._vision_notify is None:
+            return
+        try:
+            self._vision_notify(self.vision_status())
+        except Exception:  # pragma: no cover - the push is cosmetic
+            log.exception("vision status notify failed")
+
+    def vision_status(self) -> dict:
+        """The M7 vision-explanation lifecycle for the re-generate button:
+        ``state`` (unavailable / running / done), how many scheduled
+        explanations got a description (``filled``), and how many there are
+        (``total``)."""
+        return {
+            "state": self._vision_state,
+            "filled": self._vision_filled,
+            "total": self._vision_total,
+        }
+
+    def regenerate_vision(self) -> dict:
+        """Re-run the vision precompute for the open document (M7: the settings
+        bar's re-generate button), with the **currently selected** model
+        (``set_model`` updates the shared client, as on a PDF load).
+
+        A run already in flight is **not** retriggered — the current status is
+        returned instead — so two VLM batches never conflict. When the client is
+        unavailable (the red state), its probe is refreshed first, so starting
+        Ollama and clicking turns the button green."""
+        if self._vision_state == "running":
+            return self.vision_status()
+        if self.llm is None:
+            return self.vision_status()  # no vision client at all — stay red
+        refresh = getattr(self.llm, "refresh", None)
+        if callable(refresh):
+            try:
+                refresh()  # re-probe: a red button may be a server just started
+            except Exception:  # pragma: no cover - a read-only client
+                pass
+        self._run_vision()
+        return self.vision_status()
 
     # --- introspection --------------------------------------------------- #
     @property
@@ -378,6 +462,9 @@ class Orchestrator:
             "local_only": self.config.local_only if self.config else True,
             "current_page": self.cues[self.pos].page if 0 <= self.pos < self.n else None,
             "section": sec.to_dict() if sec else None,
+            # M7: the vision-explanation lifecycle (the re-generate button's
+            # status) rides along on every `state` frame, so a reconnect resyncs.
+            "vision_explain": self.vision_status(),
         }
 
     # --- section navigation (M1.5 checkpoint 2) -------------------------- #

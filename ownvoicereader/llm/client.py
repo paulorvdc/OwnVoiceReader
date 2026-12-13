@@ -28,10 +28,17 @@ Configurability (A6): the model comes from ``config.llm_model`` (a.k.a.
 :data:`DEFAULT_MODEL`; the server host comes from the ``OLLAMA_HOST`` environment
 variable so a *different* Ollama server can be pointed at, with no value ever
 persisted by us (secrets stay in the OS environment, A6).
+
+Speed (M7): every call asks Ollama for **thinking off** (``think=False``) — a
+hybrid model (e.g. Qwen3) would otherwise spend inference time reasoning before
+a short spoken answer, and the server ignores the parameter for models that
+don't think (verified: harmless for a non-vision model, faster for a hybrid
+one). It is passed only when the installed ``ollama`` library supports it.
 """
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 from abc import ABC, abstractmethod
@@ -215,6 +222,9 @@ class OllamaClient(LlmClient):
         # probe). Cached so the REST `/api/info` path can list models for the
         # viewer's picker without a network round-trip per request.
         self._models: list | None = None
+        # M7: whether the installed library's chat() accepts the `think`
+        # parameter (None = not inspected yet; see `_supports_think`).
+        self._think_supported: bool | None = None
 
     # -- server handle ----------------------------------------------------- #
     @property
@@ -323,6 +333,21 @@ class OllamaClient(LlmClient):
                    for m in self.list_models())
 
     # -- chat -------------------------------------------------------------- #
+    def _supports_think(self) -> bool:
+        """True if the installed ``ollama`` library's ``chat()`` accepts the
+        ``think`` parameter (inspected once, cached). ``ollama>=0.6`` — the
+        vision extra's floor — has it; an older library would raise
+        ``TypeError`` on the unknown keyword, and since a failed describe
+        degrades to the A2 base, that would *silently* kill vision — so we
+        only pass it when supported."""
+        if self._think_supported is None:
+            try:
+                params = inspect.signature(self._handle.chat).parameters
+                self._think_supported = "think" in params
+            except (TypeError, ValueError):  # pragma: no cover - odd handle
+                self._think_supported = False
+        return self._think_supported
+
     def _chat_sync(
         self,
         model: str | None,
@@ -333,6 +358,12 @@ class OllamaClient(LlmClient):
         model = model or self.model
         if options is None:
             options = {"temperature": 0.0}
+        # M7: thinking OFF for every VLM call — a hybrid model (e.g. Qwen3)
+        # would otherwise spend inference time reasoning before a short spoken
+        # answer. The server ignores the parameter for models that don't think.
+        kwargs = {}
+        if self._supports_think():
+            kwargs["think"] = False
         try:
             res = self._handle.chat(
                 model=model,
@@ -340,6 +371,7 @@ class OllamaClient(LlmClient):
                 stream=stream,
                 keep_alive=self._keep_alive,
                 options=options,
+                **kwargs,
             )
         except Exception as exc:  # pragma: no cover - server-dependent
             raise LlmUnavailable(f"chat failed on model {model!r}: {exc}") from exc

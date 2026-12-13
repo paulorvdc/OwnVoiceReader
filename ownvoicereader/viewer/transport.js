@@ -54,6 +54,9 @@
     // M4: the Ollama host input + the "Refresh models" button (re-point + re-probe).
     ollamaHost: $("ollama-host"),
     refreshModels: $("refresh-models"),
+    // M7: the re-generate explanations button + its filled/total count.
+    regenVision: $("regen-vision"),
+    regenCount: $("regen-count"),
     // M5 C5: the settings side bar + its header toggles (☰ settings overlay + the
     // single 📄/📖 panel cycler that swaps PDF ↔ 'now reading' on narrow windows) +
     // the in-card drag-drop + open button (which reuse the landing's hidden input).
@@ -374,6 +377,11 @@
           // + badge and reflects the host the reader now points at.
           this.onVisionRefresh(msg);
           break;
+        case "vision_explain":
+          // M7: the re-generate button's lifecycle — replied to a click and
+          // pushed again when the background run finishes (no reload needed).
+          this.onVisionExplain(msg);
+          break;
         case "notice":
           this.addTranscript(msg.text, "notice");
           setStatus(msg.text, "ok");
@@ -397,6 +405,10 @@
       this.updateVoiceUI();
       this.updateModelUI();
       this.updateVisionUI();
+      // M7: the re-generate button's status rides on the hello `state` frame
+      // (the orchestrator's status()), so a reconnect resyncs it — a run left
+      // in flight by the previous connection shows as running, not stale green.
+      this.setVisionExplain(st.vision_explain);
       if (el.saveSettings) el.saveSettings.disabled = false;
       // M4: pre-fill the Ollama host from where the client actually points (the
       // vision info carries the effective host); enable the input + "Refresh".
@@ -818,6 +830,49 @@
       }
     }
 
+    // M7: the re-generate button's status — a red dot (not available) / yellow
+    // (running) / green (generated, with the filled/total count). The button is
+    // enabled when red or green (a click triggers a run with the selected
+    // model, like a PDF load) and **disabled while running**, so two VLM batches
+    // never conflict.
+    setVisionExplain(st) {
+      if (!el.regenVision || !st) return;
+      const state = st.state || "unavailable";
+      const dot = el.regenVision.querySelector(".st-dot");
+      if (dot) {
+        dot.className = "st-dot " + (state === "running" ? "st-run"
+          : state === "done" ? "st-done" : "st-off");
+      }
+      el.regenVision.disabled = state === "running";
+      if (el.regenCount) {
+        el.regenCount.textContent = st.total ? `${st.filled || 0}/${st.total}` : "";
+      }
+    }
+
+    // M7: a `vision_explain` frame (the reply to a re-generate click, and the
+    // push when the background run finishes). Resyncs the button and reports the
+    // lifecycle in the status line.
+    onVisionExplain(msg) {
+      this.setVisionExplain(msg);
+      if (msg.state === "running") {
+        setStatus("re-generating figure/table explanations…", "");
+      } else if (msg.state === "done") {
+        setStatus(`explanations ready — ${msg.filled || 0}/${msg.total || 0} enhanced`, "ok");
+      } else {
+        setStatus("vision not available — start Ollama / pull a model, then re-generate", "err");
+      }
+    }
+
+    // M7: the re-generate click. The server replies immediately with the new
+    // status (and pushes again when the run finishes); the button is disabled
+    // optimistically here so a fast double-click can't queue a second run.
+    regenerateVision() {
+      if (!el.regenVision || el.regenVision.disabled) return;
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      el.regenVision.disabled = true;
+      this.send({ cmd: "regenerate_vision" });
+    }
+
     // M4: the "Save" button. Persists the *current* UI settings to config.yaml via
     // POST /api/save (a durable, deliberate action — settings are NOT auto-saved on
     // every change). Empty picker values (e.g. the voice-off placeholder) send null
@@ -1091,10 +1146,26 @@
     // M5 C5: the in-card "Open a PDF…" button (set-open-btn, wired in wireDropZone)
     // loads a different document on the fly; the old "Change PDF" footer button is
     // gone. The ☰ / 📄 header toggles drive the responsive collapse.
-    // ☰ opens/closes the settings side bar as a slide-over overlay (only meaningful
-    // when the card has auto-collapsed on a narrow window).
+    // M7: the ☰ is ALWAYS available — on a wide window it collapses/expands the
+    // settings card (the PDF expands into the freed space, so a medium screen
+    // gains paper room); at ≤1080px it drives the settings overlay as before.
+    // One handler, mode-aware on the same breakpoint the CSS uses; the two
+    // classes are inert outside their own range, so a resize never conflicts.
     if (el.burger) {
-      el.burger.addEventListener("click", () => el.reader.classList.toggle("settings-open"));
+      el.burger.addEventListener("click", () => {
+        if (window.matchMedia("(max-width: 1080px)").matches) {
+          el.reader.classList.toggle("settings-open");
+        } else {
+          el.reader.classList.toggle("settings-collapsed");
+        }
+      });
+    }
+    // M7: the re-generate explanations button (a `vision_explain` reply — and
+    // the push when the run finishes — drives its dot + enabled state).
+    if (el.regenVision) {
+      el.regenVision.addEventListener("click", () => {
+        if (reader) reader.regenerateVision();
+      });
     }
     // M5 C5: on a narrow window the PDF and the "now reading" panel are mutually
     // exclusive — a single centered cycler button (like the theme toggle) swaps

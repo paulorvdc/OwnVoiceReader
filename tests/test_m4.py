@@ -333,8 +333,16 @@ def test_ws_set_ollama_host_returns_vision_frame(tmp_path, monkeypatch):
         assert ws.receive_json()["type"] == "hello"
 
         ws.send_json({"cmd": "set_ollama_host", "host": "http://10.0.0.5:11434"})
-        reply = ws.receive_json()
-        assert reply["type"] == "vision"
+        # M7: the load-time vision run can complete around the same time and
+        # push a `vision_explain` frame — the viewer keys off frame *type*, not
+        # order, so drain frames until the `vision` reply lands.
+        reply = None
+        for _ in range(5):
+            frame = ws.receive_json()
+            if frame["type"] == "vision":
+                reply = frame
+                break
+        assert reply is not None, "no `vision` frame arrived"
         assert reply["host"] == "http://10.0.0.5:11434"
         assert "model" in reply["vision"]
         assert reply["vision"]["available"] is True

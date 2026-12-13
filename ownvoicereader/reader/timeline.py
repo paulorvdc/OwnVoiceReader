@@ -36,6 +36,10 @@ Two refinements (M2.5):
   actually follows. Each is tagged ``meta.phase`` ("start" / "body" / "end") so
   the viewer can style them. The markers live here as pure phrasing; the
   orchestrator assembles the group (one shared start + end per referenced cue).
+
+M7 guarantee: the explanation is **never truncated** — a vision description is
+spoken *in full*, across as many cues as it needs (the old length cap is gone),
+so a bigger VLM's fuller description is not cut off.
 """
 
 from __future__ import annotations
@@ -110,27 +114,20 @@ _VISION_LEAD = re.compile(
     r")",
     re.IGNORECASE,
 )
-# Bound a vision description to a spoken-friendly length (it may ramble).
-_VISION_MAX_CHARS = 280
 
 
 def _clean_vision(vision: str) -> str:
-    """Tidy a raw vision answer into a short phrase that follows our label.
+    """Tidy a raw vision answer into a phrase that follows our label.
 
-    Collapses whitespace, strips a redundant self-reference lead-in, and trims to
-    a spoken-friendly length at a sentence/word boundary.
+    Collapses whitespace and strips a redundant self-reference lead-in — and
+    **never truncates** (M7): a description is spoken in full, however long the
+    VLM's answer (bigger models write fuller ones); the orchestrator speaks it
+    across as many cues as it needs, so a long answer is never cut off.
     """
     v = " ".join(vision.split()).strip()
     if not v:
         return v
     v = _VISION_LEAD.sub("", v, count=1)
-    if len(v) > _VISION_MAX_CHARS:
-        cut = v.rfind(". ", 0, _VISION_MAX_CHARS)
-        if cut > _VISION_MAX_CHARS // 2:
-            v = v[: cut + 1]
-        else:
-            cut = v.rfind(" ", 0, _VISION_MAX_CHARS)
-            v = (v[:cut] if cut > 0 else v[:_VISION_MAX_CHARS]).rstrip() + "…"
     # Lower-case the first word so it reads as the continuation of "Figure 3, …".
     return v[0].lower() + v[1:] if v else v
 
