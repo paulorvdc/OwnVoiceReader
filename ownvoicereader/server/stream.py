@@ -120,12 +120,17 @@ def build_stream_router(state) -> APIRouter:
         log.info("viewer connected over /ws")
         orch: Orchestrator | None = None
         loop = asyncio.get_running_loop()
+        # v0.4.0 CI fix: the load-time vision run can finish *during* the
+        # handshake (an empty document finishes in microseconds) and push its
+        # status from the worker thread — a frame that beat `hello` would break
+        # the frame-order invariant the viewer resyncs from (the CI scheduler
+        # made it happen). Pre-handshake pushes are *queued* and flushed right
+        # after `hello`; later ones marshal straight through.
+        handshake_done = {"v": False}
+        pending_vision: list[dict] = []
 
-        def _push_vision(st: dict) -> None:
-            """M7: the background precompute finished — push its status to this
-            viewer without a reload. Runs on the *worker* thread, so it only
-            marshals the send onto the event loop; a socket that closed in the
-            race simply drops the frame (the next `hello` resyncs the button)."""
+        def _marshal_vision(st: dict) -> None:
+            """Send one `vision_explain` frame (thread-safe)."""
             async def _send() -> None:
                 try:
                     await websocket.send_json({"type": "vision_explain", **st})
@@ -135,6 +140,17 @@ def build_stream_router(state) -> APIRouter:
                 asyncio.run_coroutine_threadsafe(_send(), loop)
             except RuntimeError:  # the loop is already closing
                 pass
+
+        def _push_vision(st: dict) -> None:
+            """M7: the background precompute finished — push its status to this
+            viewer without a reload. Runs on the *worker* thread, so it only
+            marshals the send onto the event loop; a run that finishes before
+            the handshake is queued (flushed after `hello`), and a socket that
+            closed in the race simply drops the frame."""
+            if not handshake_done["v"]:
+                pending_vision.append(st)
+                return
+            _marshal_vision(st)
 
         try:
             # Handshake: what document / voice / vision / how many cues we have.
@@ -156,6 +172,11 @@ def build_stream_router(state) -> APIRouter:
                 "cue_count": orch.n,
                 "state": orch.status(),
             })
+            # Flush the pre-handshake vision pushes (queued above) — `hello`
+            # stays first and the frames keep their order.
+            handshake_done["v"] = True
+            for st in pending_vision:
+                await websocket.send_json({"type": "vision_explain", **st})
             if state.document is None:
                 await websocket.send_json({
                     "type": "notice",

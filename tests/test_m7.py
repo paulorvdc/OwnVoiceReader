@@ -281,6 +281,43 @@ def test_ws_hello_carries_vision_explain():
         assert ve["total"] == 1
 
 
+def test_ws_hello_stays_first_when_the_run_finishes_during_handshake():
+    """Regression (v0.4.0 CI): the load-time vision run can finish *during*
+    the handshake — the handler's probe await is the window where a
+    worker-thread push used to beat `hello` outright (the CI scheduler made
+    it happen, breaking the frame-order invariant the viewer resyncs from).
+    The pre-handshake push is now queued and flushed right after `hello`."""
+    import time
+
+    from starlette.testclient import TestClient
+
+    class GatedProbe(FakeClient):
+        """The re-probe blocks until released — the handshake stalls inside
+        the probe while the (fast, unblocked) vision run finishes and pushes
+        its status from the worker thread."""
+
+        def refresh(self):
+            self.entered.set()
+            self.release.wait(timeout=10)
+
+    client = GatedProbe()
+    st = _stream_state(llm=client, document=_fig_doc())
+    with TestClient(_app(st)) as tc:
+        with tc.websocket_connect("/ws") as ws:
+            # The handler is stalled in the probe; give the vision run time
+            # to finish and push — with the fix the push is *queued* (the
+            # frame cannot beat hello); without it, this is the race.
+            assert client.entered.wait(timeout=10)
+            time.sleep(0.2)
+            client.release.set()
+            hello = ws.receive_json()
+            assert hello["type"] == "hello"
+            nxt = ws.receive_json()
+            assert nxt["type"] == "vision_explain"
+            assert nxt["state"] == "done"
+            assert nxt["filled"] == 1 and nxt["total"] == 1
+
+
 def test_ws_regenerate_vision_reply_and_push():
     from starlette.testclient import TestClient
 
