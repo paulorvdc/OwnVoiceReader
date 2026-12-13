@@ -1,9 +1,9 @@
 """voice/tts_engine.py — M1: text-to-speech, engine-agnostic.
 
 The reader never talks to a specific synthesizer directly; it asks a
-:class:`TtsEngine` for WAV audio for a chunk of text, in a given
-:class:`Style`. This keeps voice/style switching (M4) and the "no cloud TTS"
-decision (A1) clean: only local engines ship in core.
+:class:`TtsEngine` for WAV audio for a chunk of text. This keeps voice
+switching (M4) and the "no cloud TTS" decision (A1) clean: only local
+engines ship in core.
 
 Engines
 -------
@@ -32,8 +32,6 @@ import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from .styles import Style, get_style
-
 log = logging.getLogger("ownvoicereader.voice.tts")
 
 # Where Piper voice models are looked up / stored.
@@ -41,6 +39,14 @@ VOICE_DIR_ENV = "OWNVOICEREADER_VOICE_DIR"
 DEFAULT_VOICE_DIR = Path.home() / ".cache" / "ownvoicereader" / "voices"
 # Default voice model (a clear, natural English voice; ~60 MB, downloaded once).
 DEFAULT_VOICE = "en_US-lessac-medium"
+
+# Piper's fixed synthesis parameters — the previous default ("academic-calm")
+# reading. The selectable reader-style presets were removed (M8 follow-up):
+# Piper simply keeps these, so its voice is unchanged. Qwen3-TTS carries the
+# style control instead (its natural-language ``instruct``).
+PIPER_LENGTH_SCALE = 1.05        # >1 slower
+PIPER_NOISE_SCALE = 0.55         # expressiveness
+PIPER_SENTENCE_SILENCE = 0.35    # seconds of pause between sentences
 
 # The sentinel that turns the *frozen* main binary into a Piper TTS subprocess.
 # The release build ships ONE native executable (no sibling piper exe): when the app
@@ -93,19 +99,17 @@ class TtsEngine(ABC):
         """True if this engine can synthesize right now."""
 
     @abstractmethod
-    def _synthesize_sync(self, text: str, style: Style, voice: str | None) -> bytes:
+    def _synthesize_sync(self, text: str, voice: str | None) -> bytes:
         """Blocking synthesis → WAV bytes. Runs in an executor."""
 
     def list_voices(self) -> list[str]:
         return []
 
-    async def synthesize(self, text: str, style: Style | None = None,
-                         voice: str | None = None) -> bytes:
+    async def synthesize(self, text: str, voice: str | None = None) -> bytes:
         """Synthesize ``text`` (in a thread) and return WAV bytes."""
-        style = get_style(style.name if isinstance(style, Style) else style)
         loop = __import__("asyncio").get_running_loop()
         return await loop.run_in_executor(
-            None, self._synthesize_sync, text, style, voice
+            None, self._synthesize_sync, text, voice
         )
 
 
@@ -162,7 +166,7 @@ class PiperEngine(TtsEngine):
             return []
         return sorted(p.stem for p in self.voice_dir.glob("*.onnx"))
 
-    def _synthesize_sync(self, text: str, style: Style, voice: str | None) -> bytes:
+    def _synthesize_sync(self, text: str, voice: str | None) -> bytes:
         if not text.strip():
             return wrap_pcm16_le(b"", self.sample_rate)
         model = self._model_path()
@@ -187,13 +191,12 @@ class PiperEngine(TtsEngine):
             "--model", str(model),
             "--data-dir", str(self.voice_dir),
             "--output-dir", out_dir,
+            # Piper's fixed synthesis parameters (the previous default reading —
+            # the selectable style presets were removed; see PIPER_* above).
+            "--length-scale", f"{PIPER_LENGTH_SCALE}",
+            "--noise-scale", f"{PIPER_NOISE_SCALE}",
+            "--sentence-silence", f"{PIPER_SENTENCE_SILENCE}",
         ]
-        if style.length_scale is not None:
-            cmd += ["--length-scale", f"{style.length_scale}"]
-        if style.noise_scale is not None:
-            cmd += ["--noise-scale", f"{style.noise_scale}"]
-        if style.sentence_silence is not None:
-            cmd += ["--sentence-silence", f"{style.sentence_silence}"]
         try:
             proc = subprocess.run(
                 cmd, check=False, input=text.encode("utf-8"), capture_output=True,
@@ -234,7 +237,7 @@ class EspeakEngine(TtsEngine):
     def available(self) -> bool:
         return bool(shutil.which(self.binary) or _bin_exists(self.binary))
 
-    def _synthesize_sync(self, text: str, style: Style, voice: str | None) -> bytes:
+    def _synthesize_sync(self, text: str, voice: str | None) -> bytes:
         if not text.strip():
             return b""
         cmd = [self.binary, "-w"]
@@ -242,10 +245,6 @@ class EspeakEngine(TtsEngine):
             out = Path(tmp.name)
         try:
             cmd += [str(out)]
-            if style.length_scale:
-                # espeak speed: 170 wpm ~ normal; longer length_scale => slower.
-                speed = round(170 / max(0.5, style.length_scale))
-                cmd += ["-s", str(speed)]
             proc = subprocess.run(cmd, check=False, input=text.encode("utf-8"),
                                   capture_output=True, timeout=60)
             if proc.returncode != 0:
@@ -362,10 +361,35 @@ def build_tts_engine(config=None, voice: str | None = None,
                      voice_dir: Path | None = None) -> TtsEngine | None:
     """Pick the best available local engine.
 
-    Prefers Piper (a natural voice) when a model is present; falls back to
-    espeak-ng; returns ``None`` when nothing local can run (the orchestrator
-    then shows a "TTS unavailable" notice and reads silently / headless).
+    An explicit **Qwen3-TTS** preference (M8: ``config.tts_engine`` /
+    ``OWNVOICEREADER_TTS_ENGINE``) wins when the ``[qwen]`` extra is installed;
+    otherwise it warns and falls back. Otherwise: prefers Piper (a natural
+    voice) when a model is present; falls back to espeak-ng; returns ``None``
+    when nothing local can run (the orchestrator then shows a "TTS unavailable"
+    notice and reads silently / headless).
     """
+    # M8: the saved engine preference — "qwen3-tts" is opt-in and heavier, so a
+    # missing extra degrades to Piper (a warning), never a crash.
+    pref = (getattr(config, "tts_engine", None) or "piper") if config else "piper"
+    if pref == "qwen3-tts":
+        try:
+            from .qwen_engine import QwenTtsEngine, qwen_tts_installed
+
+            if qwen_tts_installed():
+                engine = QwenTtsEngine(
+                    model=getattr(config, "qwen_model", None),
+                    speaker=getattr(config, "qwen_speaker", None),
+                    instruct=getattr(config, "qwen_instruct", None),
+                )
+                log.info("TTS: using Qwen3-TTS (model=%s, speaker=%s)",
+                         engine.model, engine.speaker)
+                return engine
+            log.warning("TTS: the 'qwen3-tts' engine was requested but the [qwen] "
+                        "extra is not installed (pip install 'ownvoicereader[qwen]'); "
+                        "falling back to Piper.")
+        except Exception:  # pragma: no cover - never abort on engine discovery
+            log.exception("TTS: Qwen3-TTS engine discovery failed; falling back")
+
     vdir = Path(voice_dir) if voice_dir else locate_voice_dir()
     vname = voice or (config.voice if config else None) or DEFAULT_VOICE
 

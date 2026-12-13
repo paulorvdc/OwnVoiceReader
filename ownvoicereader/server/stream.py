@@ -27,7 +27,7 @@ Browser -> server  (text JSON frames)
     {cmd:"next_cue"}     skip forward exactly one cue (~paragraph)
     {cmd:"prev_cue"}     roll back exactly one cue (~paragraph)
     (a lossless client-side skip/replay remains as a fallback in transport.js)
-    {cmd:"set_style", style} / {cmd:"set_voice", voice} / {cmd:"set_model", llm_model}
+    {cmd:"set_voice", voice} / {cmd:"set_model", llm_model}
          / {cmd:"set_local_only", local_only}   live switch of the reading settings
          (M4); a `state` reply carries the new value back so the UI can resync.
      {cmd:"set_ollama_host", host}  point the shared vision client at a different
@@ -225,15 +225,67 @@ def build_stream_router(state) -> APIRouter:
                 # per-cue helpers in transport.js, but the buttons now use the
                 # server-side fine/coarse commands above so the counter + section
                 # chip resync from a single `state` frame.
-                elif cmd == "set_style":
-                    name = orch.set_style(msg.get("style", ""))
-                    st = orch.status()
-                    st["style"] = name
-                    await websocket.send_json({"type": "state", **st})
                 elif cmd == "set_voice":
                     v = orch.set_voice(msg.get("voice"))
                     st = orch.status()
                     st["voice"] = v
+                    await websocket.send_json({"type": "state", **st})
+                elif cmd == "set_tts_engine":
+                    # M8: switch the TTS engine live (Piper <-> Qwen3-TTS).
+                    # Updates the saved preference, rebuilds the shared engine
+                    # and swaps it onto the orchestrator — the *next* cue is
+                    # synthesized by the new engine (a cue already in the
+                    # viewer's lookahead keeps playing: every WAV frame is
+                    # self-describing). Selecting Qwen3-TTS prefetches its
+                    # model in the background, so the one-time first-use
+                    # download never stalls playback; a missing extra degrades
+                    # to the fallback with a notice, never a crash.
+                    name = (msg.get("engine") or "").strip()
+                    if name in ("piper", "qwen3-tts"):
+                        state.config.tts_engine = name
+                        state.tts = None
+                        state._tts_tried = False
+                        engine = get_tts_engine(state)
+                        orch.tts = engine
+                        if engine is not None and engine.name == "qwen3-tts":
+                            engine.prefetch()
+                            if not engine.model_ready:
+                                await websocket.send_json({
+                                    "type": "notice",
+                                    "text": "Qwen3-TTS selected — the model "
+                                            "downloads on first use (one-time); "
+                                            "the first cue may take a moment",
+                                })
+                        elif engine is None or engine.name != name:
+                            await websocket.send_json({
+                                "type": "notice",
+                                "text": f"the '{name}' engine is not available "
+                                        "here — using the fallback (install the "
+                                        "[qwen] extra for Qwen3-TTS: "
+                                        "pip install 'ownvoicereader[qwen]')",
+                            })
+                    st = orch.status()
+                    await websocket.send_json({"type": "state", **st})
+                elif cmd in ("set_qwen_speaker", "set_qwen_instruct",
+                             "set_qwen_model"):
+                    # M8: the Qwen3-TTS settings — recorded on the live config
+                    # ("Save" persists them) and applied to the shared engine
+                    # when it *is* Qwen3-TTS, so a change takes effect on the
+                    # next cue (no reload). An empty instruct is meaningful
+                    # ("speak without an instruction"), so it is kept as "".
+                    from .api import apply_qwen_settings
+
+                    if cmd == "set_qwen_speaker":
+                        v = (msg.get("speaker") or "").strip()
+                        apply_qwen_settings(state, speaker=v or None)
+                    elif cmd == "set_qwen_instruct":
+                        raw = msg.get("instruct")
+                        apply_qwen_settings(
+                            state, instruct=raw if isinstance(raw, str) else None)
+                    else:
+                        v = (msg.get("model") or msg.get("qwen_model") or "").strip()
+                        apply_qwen_settings(state, model=v or None)
+                    st = orch.status()
                     await websocket.send_json({"type": "state", **st})
                 elif cmd == "set_model":
                     # M4: switch the vision/LLM model live. `orch.set_model`

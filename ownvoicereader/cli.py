@@ -59,8 +59,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="vision/LLM model id on your local Ollama (e.g. 'lfm3-vl:2b', "
                         "'llama3.2-vision'); default 'lfm3-vl:2b'. Server via OLLAMA_HOST.")
     p.add_argument("--voice", default=None, help="TTS voice id")
-    p.add_argument("--style", choices=["academic-calm", "quick-scan", "narrative", "lecture"],
-                   default=None, help="reader style preset")
+    p.add_argument("--tts-engine", dest="tts_engine",
+                   choices=["piper", "qwen3-tts"], default=None,
+                   help="which TTS engine: 'piper' (light, default) or 'qwen3-tts' "
+                        "(heavier, natural + style instructions; needs the [qwen] extra)")
     p.add_argument("-v", "--verbose", action="count", default=0, help="-v / -vv for more logging")
     return p
 

@@ -4,7 +4,7 @@ Resolution layers (highest precedence last):
 
     defaults  ->  ~/.ownvoicereader/config.yaml  ->  env (OWNVOICEREADER_*)  ->  CLI flags
 
-The config file is the user's *saved* settings — the model / voice / style they
+The config file is the user's *saved* settings — the model / voice they
 pick in the viewer, written by the "Save" button (see
 :func:`ownvoicereader.server.api.save_settings`). It sits *below* the
 environment, so an exported ``OWNVOICEREADER_*`` var still wins, and below the
@@ -82,7 +82,9 @@ def default_config_path() -> Path:
 # here is a durable user choice.
 PERSIST_FIELDS: tuple[str, ...] = (
     "host", "port", "open_browser", "local_only",
-    "playback", "director", "llm_provider", "llm_model", "ollama_host", "voice", "style",
+    "playback", "director", "llm_provider", "llm_model", "ollama_host", "voice",
+    # M8: the TTS engine + its Qwen3-TTS settings (durable user choices).
+    "tts_engine", "qwen_model", "qwen_speaker", "qwen_instruct",
 )
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -147,7 +149,7 @@ class Config:
     # --- headless / CI (A12) ------------------------------------------- #
     auto: bool = False                 # read start-to-finish without UI control
 
-    # --- LLM / voice / style (M4 makes these live-switchable) ----------- #
+    # --- LLM / voice (M4 makes these live-switchable) -------------------- #
     llm_provider: str | None = None   # the local Ollama server (via the `ollama` lib); default provider is "ollama"
     llm_model: str | None = None
     # M4: the local Ollama server endpoint (e.g. "http://localhost:11434"). When
@@ -156,7 +158,17 @@ class Config:
     # credential, so it is a durable setting the user saves (see PERSIST_FIELDS).
     ollama_host: str | None = None
     voice: str | None = None
-    style: str | None = None        # academic-calm | quick-scan | narrative | lecture
+    # M8: the TTS engine — "piper" (the light default, in core) or "qwen3-tts"
+    # (the heavier, instruction-controllable Qwen3-TTS, in the [qwen] extra).
+    # A missing extra degrades to Piper with a warning, never a crash.
+    tts_engine: str = "piper"
+    # M8: the Qwen3-TTS settings (used only when tts_engine == "qwen3-tts"):
+    # the model id (1.7B / 0.6B CustomVoice), the required speaker, and the
+    # natural-language style instruction. None means "unset -> use the engine
+    # default"; an explicit "" instruct is kept as "speak without one".
+    qwen_model: str | None = None
+    qwen_speaker: str | None = None
+    qwen_instruct: str | None = None
 
     # --- resolution (M4 layering) -------------------------------------- #
     @classmethod
@@ -213,8 +225,8 @@ class Config:
             self.llm_provider = a["llm_provider"]
         if a.get("voice"):
             self.voice = a["voice"]
-        if a.get("style"):
-            self.style = a["style"]
+        if a.get("tts_engine"):
+            self.tts_engine = a["tts_engine"]
         return self
 
     # --- persistence (M4) ---------------------------------------------- #
@@ -264,8 +276,17 @@ def _apply_env(cfg: Config) -> None:
         cfg.ollama_host = v
     if v := env.get("OWNVOICEREADER_VOICE"):
         cfg.voice = v
-    if v := env.get("OWNVOICEREADER_STYLE"):
-        cfg.style = v
+    if v := env.get("OWNVOICEREADER_TTS_ENGINE"):
+        cfg.tts_engine = v
+    if v := env.get("OWNVOICEREADER_QWEN_MODEL"):
+        cfg.qwen_model = v
+    if v := env.get("OWNVOICEREADER_QWEN_SPEAKER"):
+        cfg.qwen_speaker = v
+    # An *empty* instruct is meaningful ("speak without an instruction"), so the
+    # check is `is not None`, not truthiness.
+    raw = env.get("OWNVOICEREADER_QWEN_INSTRUCT")
+    if raw is not None:
+        cfg.qwen_instruct = raw
 
 
 def apply_yaml(cfg: Config, data: Any) -> None:

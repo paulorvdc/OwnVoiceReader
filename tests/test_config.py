@@ -34,7 +34,7 @@ def _args(**kw) -> argparse.Namespace:
     a = argparse.Namespace()
     for k in ("pdf_path", "host", "port", "no_browser", "local_only", "no_cloud",
               "playback", "auto", "director", "llm_model", "llm_provider",
-              "voice", "style"):
+              "voice", "tts_engine"):
         if k not in kw:
             setattr(a, k, None)
         else:
@@ -53,18 +53,16 @@ def test_defaults():
     assert c.playback == "browser"
     assert c.llm_model is None
     assert c.voice is None
-    assert c.style is None
 
 
 # --------------------------------------------------------------------------- #
 # the yaml layer
 # --------------------------------------------------------------------------- #
 def test_yaml_layer_applied(tmp_path):
-    _write(tmp_path / "config.yaml", "llm_model: qwen3:8b\nvoice: en_US-lessac\nstyle: lecture\n")
+    _write(tmp_path / "config.yaml", "llm_model: qwen3:8b\nvoice: en_US-lessac\n")
     c = Config.from_env(tmp_path / "config.yaml", use_yaml=True, use_env=False)
     assert c.llm_model == "qwen3:8b"
     assert c.voice == "en_US-lessac"
-    assert c.style == "lecture"
 
 
 def test_missing_yaml_is_graceful(tmp_path):
@@ -115,10 +113,10 @@ def test_cli_overrides_env(tmp_path, monkeypatch):
 
 
 def test_yaml_only_when_env_absent(tmp_path, monkeypatch):
-    _write(tmp_path / "config.yaml", "style: narrative\n")
-    monkeypatch.delenv("OWNVOICEREADER_STYLE", raising=False)
+    _write(tmp_path / "config.yaml", "voice: narrative\n")
+    monkeypatch.delenv("OWNVOICEREADER_VOICE", raising=False)
     c = Config.from_env(tmp_path / "config.yaml", use_yaml=True, use_env=True)
-    assert c.style == "narrative"
+    assert c.voice == "narrative"
 
 
 def test_config_path_env_var(monkeypatch, tmp_path):
@@ -213,7 +211,11 @@ def test_no_credentials_are_ever_persisted(tmp_path, monkeypatch):
         ollama_host="http://localhost:11434", local_only=True,
         open_browser=False, host="127.0.0.1", port=6767,
         playback="browser", director=False, llm_provider="ollama",
-        style="lecture",
+        # M8: the TTS engine + its Qwen3-TTS settings are durable choices too.
+        tts_engine="piper",
+        qwen_model="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        qwen_speaker="Aiden",
+        qwen_instruct="speak in a calm and clear academic tone",
     )
     written = save_config(c, tmp_path / "config.yaml").read_text()
     # No provider env var name or value leaks into the file:
@@ -241,14 +243,13 @@ def test_to_yaml_dict_skips_none_and_transient():
 
 
 def test_save_then_load_roundtrip(tmp_path):
-    c = Config(llm_model="qwen3:8b", voice="en_US-lessac", style="lecture",
+    c = Config(llm_model="qwen3:8b", voice="en_US-lessac",
                local_only=False, port=8080)
     written = save_config(c, tmp_path / "config.yaml")
     assert written.exists()
     loaded = Config.load(tmp_path / "config.yaml")
     assert loaded.llm_model == "qwen3:8b"
     assert loaded.voice == "en_US-lessac"
-    assert loaded.style == "lecture"
     assert loaded.local_only is False
     assert loaded.port == 8080
 

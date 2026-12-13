@@ -171,13 +171,12 @@ def test_api_info_includes_settings(tmp_path, monkeypatch):
 
     target = tmp_path / "config.yaml"
     monkeypatch.setenv("OWNVOICEREADER_CONFIG", str(target))
-    st = _full_state(llm_model="qwen3:8b", voice="en_US-lessac", style="lecture")
+    st = _full_state(llm_model="qwen3:8b", voice="en_US-lessac")
     payload = _info_payload(st)
     assert "settings" in payload
     s = payload["settings"]
     assert s["llm_model"] == "qwen3:8b"
     assert s["voice"] == "en_US-lessac"
-    assert s["style"] == "lecture"
     assert s["local_only"] is True
     assert s["config_path"] == str(target)
 
@@ -208,7 +207,7 @@ def test_post_api_save_persists(tmp_path, monkeypatch):
     client = TestClient(app)
 
     r = client.post("/api/save", json={
-        "voice": "en_US-lessac", "style": "lecture",
+        "voice": "en_US-lessac",
         "llm_model": "qwen3:8b", "local_only": False,
     })
     assert r.status_code == 200
@@ -231,11 +230,11 @@ def test_post_api_save_persists(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_settings_payload_falls_back_to_defaults(tmp_path, monkeypatch):
     # With nothing configured the picker must still show a *selection*: an unset
-    # style resolves to the default preset, an unset model to DEFAULT_MODEL.
+    # model resolves to DEFAULT_MODEL, the TTS engine to its default ("piper").
     monkeypatch.setenv("OWNVOICEREADER_CONFIG", str(tmp_path / "config.yaml"))
     s = _settings_payload(_full_state())
-    assert s["style"] == "academic-calm"
     assert s["llm_model"] == DEFAULT_MODEL
+    assert s["tts_engine"] == "piper"
     assert s["local_only"] is True
     assert s["voice"] is None
     assert s["ollama_host"] is None

@@ -1,7 +1,17 @@
-"""Voice layer: TTS engine, reader styles, and audio playback."""
+"""Voice layer: TTS engine and audio playback."""
 
 from .player import NullPlayer, Player, SystemPlayer, build_player
-from .styles import DEFAULT_STYLE, STYLES, Style, get_style, style_names
+from .qwen_engine import (
+    DEFAULT_QWEN_INSTRUCT,
+    DEFAULT_QWEN_MODEL,
+    DEFAULT_QWEN_SPEAKER,
+    QWEN_MODELS,
+    QWEN_SPEAKERS,
+    QwenTtsEngine,
+    model_supports_instruct,
+    qwen_tts_installed,
+    speaker_labels,
+)
 from .tts_engine import (
     DEFAULT_VOICE,
     PIPER_SENTINEL,
@@ -16,23 +26,27 @@ from .tts_engine import (
 )
 
 __all__ = [
-    "DEFAULT_STYLE",
+    "DEFAULT_QWEN_INSTRUCT",
+    "DEFAULT_QWEN_MODEL",
+    "DEFAULT_QWEN_SPEAKER",
     "DEFAULT_VOICE",
     "PIPER_SENTINEL",
-    "STYLES",
+    "QWEN_MODELS",
+    "QWEN_SPEAKERS",
     "EspeakEngine",
     "NullPlayer",
     "PiperEngine",
     "Player",
-    "Style",
+    "QwenTtsEngine",
     "SystemPlayer",
     "TtsEngine",
     "TtsUnavailable",
     "build_player",
     "build_tts_engine",
     "ensure_default_voice",
-    "get_style",
     "locate_piper_binary",
     "locate_voice_dir",
-    "style_names",
+    "model_supports_instruct",
+    "qwen_tts_installed",
+    "speaker_labels",
 ]

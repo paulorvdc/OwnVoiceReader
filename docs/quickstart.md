@@ -118,13 +118,12 @@ The **core** install gives you a fully working reader with **no extra setup**:
   in the right order**, with a follow-along highlight, a "now reading" bar, and a
   live transcript.
 - Media-style **voice controls**: play / pause / resume / stop / skip / replay,
-  plus live **voice + style** switching (*academic-calm, quick-scan, narrative,
-  lecture*).
+  plus live **voice** switching.
 - **Figures & tables** explained at their first textual reference, by **caption +
   context** (a clean spoken summary). This is the **base** — it needs no optional
   extra at all.
 - **Config file** (`~/.ownvoicereader/config.yaml`) + **live switching** of
-  model / voice / style / local-only / Ollama host, saved with one click.
+  model / voice / local-only / Ollama host, saved with one click.
 - **Headless** read: `ownvoicereader paper.pdf --auto --no-browser`.
 
 The three **optional extras** only *enhance* this core; the reader **never stops
@@ -267,7 +266,6 @@ one is busy.
 | `--playback browser\|system\|null` | where audio plays (default `browser`) |
 | `--llm <model>` | vision/LLM model on local Ollama (default `lfm3-vl:2b`) |
 | `--voice <id>` | TTS voice id |
-| `--style <preset>` | one of *academic-calm / quick-scan / narrative / lecture* |
 | `--local-only` | forbid any cloud egress (**the default**) |
 | `-v` / `-vv` | more logging |
 
@@ -308,6 +306,11 @@ sound).
 
 > **Headless system audio.** The `--playback system` path uses **`aplay`** (ALSA)
 > on Linux (`ffplay` if present); a missing audio device is handled gracefully.
+
+> **A second engine — Qwen3-TTS.** Piper is the light default; a heavier,
+> natural-sounding engine with natural-language *style* control (**Qwen3-TTS**)
+> is an optional extra — pick it in the viewer's **TTS engine** dropdown (the ⚠
+> marks it). See [§5.3](#53-qwen--qwen3-tts-natural-voices--style-instructions-m8).
 
 ---
 
@@ -373,14 +376,57 @@ ownvoicereader path/to/scanned.pdf --auto     # headless read of a scan
   Enable it with `OWNVOICEREADER_OCR_ENGINE=tesseract`.
 - Resolution for rasterized pages: `OWNVOICEREADER_OCR_DPI` (default `300`).
 
-### 5.3 `[server]`, `[test]`, `[all]`
+### 5.3 `[qwen]` — Qwen3-TTS: natural voices + style instructions (M8)
+
+A **second TTS engine** — **Qwen3-TTS** — with natural-sounding voices and
+natural-language *style* control ("speak in a calm and clear academic tone").
+It is **opt-in and heavier** than Piper: pick it in the viewer's **TTS engine**
+dropdown (the ⚠ marks it), or with `--tts-engine qwen3-tts` /
+`OWNVOICEREADER_TTS_ENGINE=qwen3-tts`. The model weights download **on first
+use** (a one-time fetch from Hugging Face, like `pip install`); after that,
+synthesis is fully local.
+
+```bash
+pip install -e ".[qwen]"           # 1. the qwen-tts library (the ML stack)
+```
+
+- **CUDA first** (a GPU makes it fast): the PyPI stack ships CUDA builds — on a
+  GPU machine they just work. If your env already pins a **CPU-only** torch,
+  align it to the CUDA builds:
+
+  ```bash
+  pip install "torch==2.14.1+cu130" "torchaudio==2.11.0+cu130" \
+      --index-url https://download.pytorch.org/whl/cu130
+  ```
+
+- **CPU fallback** (no GPU): the same command with the `+cpu` builds keeps a
+  CPU-only machine light:
+
+  ```bash
+  pip install "torch==2.14.1+cpu" "torchaudio==2.11.1+cpu" \
+      --index-url https://download.pytorch.org/whl/cpu
+  ```
+
+- **flash-attn** (optional, GPU): lowers GPU memory use — the engine uses it
+  **automatically when present** (`pip install flash-attn --no-build-isolation`;
+  building it from source needs the CUDA toolkit).
+- The **speaker** is required — the viewer's dropdown lists the 9 timbres as
+  "Speaker (Native language)"; the **style instruction** is a text box defaulting
+  to "speak in a calm and clear academic tone" (more ideas: the
+  [Qwen3-TTS repo](https://github.com/QwenLM/Qwen3-TTS)). Only the **1.7B**
+  model uses the instruction; the **0.6B** model is smaller/faster without it.
+- If the ML stack can't load (a mismatched torch/torchaudio), the engine
+  **degrades gracefully** — a notice per cue, never a crash; the install notes
+  above are the fix.
+
+### 5.4 `[server]`, `[test]`, `[all]`
 
 - **`[server]`** lists the web-server stack (`fastapi`, `uvicorn[standard]`,
   `jinja2`, `websockets`, `python-multipart`) — these are **already in core**, so
   you rarely need it on its own. It is what the CLI names if it can't import the
   server: `pip install 'ownvoicereader[server]'`.
 - **`[test]`** adds `pytest`; install it to run the suite (see *Testing*).
-- **`[all]`** is `server` + `ocr` + `vision` — "just give me everything".
+- **`[all]`** is `server` + `ocr` + `vision` + `qwen` — "just give me everything".
 
 ---
 
@@ -394,7 +440,8 @@ defaults  →  ~/.ownvoicereader/config.yaml  →  OWNVOICEREADER_* env  →  CL
 
 - The **config file** holds your **durable** choices — `host`, `port`,
   `open_browser`, `local_only`, `playback`, `director`, `llm_provider`,
-  `llm_model`, `ollama_host`, `voice`, `style` — written by the viewer's
+  `llm_model`, `ollama_host`, `voice`, `tts_engine`, `qwen_model`,
+  `qwen_speaker`, `qwen_instruct` — written by the viewer's
   **💾 Save** button and read on launch. The per-run `pdf_path` argument is
   **never** saved.
 - A host *endpoint* (`ollama_host`, the local Ollama server) is **not** a secret,
@@ -408,7 +455,6 @@ defaults  →  ~/.ownvoicereader/config.yaml  →  OWNVOICEREADER_* env  →  CL
 llm_model: lfm3-vl:2b
 ollama_host: http://10.0.0.5:11434
 voice: en_US-lessac
-style: academic-calm
 local_only: true
 ```
 
@@ -424,7 +470,6 @@ Environment variables (prefix `OWNVOICEREADER_`):
 | `OWNVOICEREADER_OLLAMA_HOST` | `http://localhost:11434` | the Ollama server the vision LLM uses (the **saved** host, overridable by env, settable live) |
 | `OLLAMA_HOST` | `http://localhost:11434` | the `ollama` library's own var, used as the fallback when no host is saved |
 | `OWNVOICEREADER_VOICE` | `en_US-lessac-medium` | Piper voice id |
-| `OWNVOICEREADER_STYLE` | `academic-calm` | TTS style preset |
 | `OWNVOICEREADER_VOICE_DIR` | `~/.cache/ownvoicereader/voices` | Piper voice dir |
 | `OWNVOICEREADER_PIPER_BIN` | auto (`piper`) | override the Piper binary path |
 | `OWNVOICEREADER_ESPEAK_BIN` | auto | override the espeak-ng binary path |
@@ -494,6 +539,11 @@ reading-order or section bug"](../README.md#reporting-a-reading-order-or-section
   whole configuration surface (the env allow-list + the settings the "Save" button
   writes) must stay clear of every proprietary provider — guarded by
   `tests/test_config.py::test_no_credentials_are_ever_persisted`.
+- **One-time model downloads, nothing else.** The Piper voice (~63 MB, bundled
+  since M6) and — if you opt into the `[qwen]` extra — the Qwen3-TTS weights are
+  fetched **once** from their package/weight hosts (the same kind of fetch as
+  `pip install`); after that, reading is fully local. No cloud *API* is ever
+  called for TTS or vision.
 
 ---
 

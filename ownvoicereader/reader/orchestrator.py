@@ -32,7 +32,6 @@ from ..model import (
     ReadingEvent,
     ReadingEventType,
 )
-from ..voice import get_style, style_names
 from ..voice.tts_engine import TtsEngine, TtsUnavailable
 from .references import build_index
 from .sections import (
@@ -293,12 +292,10 @@ class Orchestrator:
         self.n = len(self.cues)
         self.pos = 0
         self.state = "idle"  # idle | playing | paused | stopped
-        self._style = get_style(config.style if config else None)
         self._voice = config.voice if config else None
         self._last: tuple[Cue, bytes | None, ReadingEvent] | None = None
         # M1.5 checkpoint 2: speak a section's name when the reader jumps in.
-        # On by default (the user's choice); a later milestone can make it a
-        # per-style knob.
+        # On by default (the user's choice).
         self.announce = True
         self._announce_next = False
         # M2 C4 (A7 "right moment"): explain each figure/table at its *first prose
@@ -395,7 +392,7 @@ class Orchestrator:
         a failed probe counts as "not available")."""
         try:
             return bool(self.llm is not None and self.llm.available)
-        except Exception:  # pragma: no cover - defensive
+        except Exception:  # pragma: no cover - defensive  # noqa: BLE001
             return False
 
     def _notify_vision(self) -> None:
@@ -437,7 +434,7 @@ class Orchestrator:
         if callable(refresh):
             try:
                 refresh()  # re-probe: a red button may be a server just started
-            except Exception:  # pragma: no cover - a read-only client
+            except Exception:  # pragma: no cover - a read-only client  # noqa: BLE001, S110
                 pass
         self._run_vision()
         return self.vision_status()
@@ -455,8 +452,6 @@ class Orchestrator:
             "n": self.n,
             "engine": self.tts.name if self.tts else None,
             "voice": self._voice,
-            "style": self._style.name,
-            "styles": style_names(),
             "llm_model": self.config.llm_model if self.config else None,
             "ollama_host": self.config.ollama_host if self.config else None,
             "local_only": self.config.local_only if self.config else True,
@@ -465,6 +460,29 @@ class Orchestrator:
             # M7: the vision-explanation lifecycle (the re-generate button's
             # status) rides along on every `state` frame, so a reconnect resyncs.
             "vision_explain": self.vision_status(),
+            # M8: the TTS engine preference + the Qwen3-TTS settings (defaults
+            # resolved) ride along too, so a reconnect resyncs the viewer's
+            # engine / speaker / instruct controls.
+            **self._qwen_status(),
+        }
+
+    def _qwen_status(self) -> dict:
+        """The effective Qwen3-TTS settings (M8): the config-backed choices
+        with the engine defaults resolved, for the viewer's Qwen controls."""
+        from ..voice.qwen_engine import (
+            DEFAULT_QWEN_INSTRUCT,
+            DEFAULT_QWEN_MODEL,
+            DEFAULT_QWEN_SPEAKER,
+        )
+
+        cfg = self.config
+        instruct = getattr(cfg, "qwen_instruct", None) if cfg else None
+        return {
+            "tts_engine": (getattr(cfg, "tts_engine", None) if cfg else None) or "piper",
+            "qwen_model": (getattr(cfg, "qwen_model", None) if cfg else None) or DEFAULT_QWEN_MODEL,
+            "qwen_speaker": (getattr(cfg, "qwen_speaker", None) if cfg else None) or DEFAULT_QWEN_SPEAKER,
+            # An explicit "" is kept as "speak without an instruction".
+            "qwen_instruct": instruct if instruct is not None else DEFAULT_QWEN_INSTRUCT,
         }
 
     # --- section navigation (M1.5 checkpoint 2) -------------------------- #
@@ -575,10 +593,6 @@ class Orchestrator:
         return self._jump_to(self.pos - 1)
 
     # --- live settings (M4) --------------------------------------------- #
-    def set_style(self, name: str) -> str:
-        self._style = get_style(name)
-        return self._style.name
-
     def set_voice(self, voice: str | None) -> str | None:
         self._voice = voice
         return voice
@@ -652,13 +666,13 @@ class Orchestrator:
         )
 
     async def _synthesize(self, text: str) -> bytes | None:
-        """Synthesize ``text`` with the current style/voice. Returns the WAV
+        """Synthesize ``text`` with the current voice. Returns the WAV
         bytes, or ``None`` when there is no TTS or synthesis failed — the caller
         decides whether a failure becomes a NOTICE."""
         if self.tts is None:
             return None
         try:
-            return await self.tts.synthesize(text, self._style, self._voice)
+            return await self.tts.synthesize(text, self._voice)
         except TtsUnavailable as exc:
             log.warning("TTS unavailable: %s", exc)
             return None

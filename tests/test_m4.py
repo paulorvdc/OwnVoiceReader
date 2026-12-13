@@ -1,6 +1,6 @@
-"""M4: live switching of model/voice/style + the "Save settings" endpoint.
+"""M4: live switching of model/voice + the "Save settings" endpoint.
 
-The viewer changes a setting *live* (a WS `set_model` / `set_voice` / `set_style` /
+The viewer changes a setting *live* (a WS `set_model` / `set_voice` /
 `set_local_only` frame updates the orchestrator) and persists it *deliberately*
 (POST /api/save -> config.yaml). These tests exercise the two halves directly:
 the orchestrator's live setters, and the server's `save_settings` writer.
@@ -23,10 +23,9 @@ def _orch(llm=None):
     return Orchestrator(ReadingDocument(), None, Config(), llm=llm)
 
 
-def test_set_voice_and_style():
+def test_set_voice():
     orch = _orch()
     assert orch.set_voice("en_US-lessac") == "en_US-lessac"
-    assert orch.set_style("lecture") == "lecture"
 
 
 def test_set_model_updates_config_and_client():
@@ -59,14 +58,6 @@ def test_status_carries_model_and_local_only():
     assert st["llm_model"] == "qwen3:8b"
     assert "local_only" in st
     assert st["local_only"] is True
-
-
-def test_set_style_invalid_degrades_to_default():
-    # A bad style name must not crash the live switch: get_style resolves an
-    # unknown name to the default preset, so the reader keeps going.
-    orch = _orch()
-    assert orch.set_style("does-not-exist") == "academic-calm"
-    assert orch.status()["style"] == "academic-calm"
 
 
 def test_set_voice_none_resets():
@@ -116,12 +107,11 @@ def _state(**cfg_kwargs):
 
 def test_save_settings_persists_and_updates_config(tmp_path):
     st = _state()
-    result = save_settings(st, voice="en_US-lessac", style="lecture",
+    result = save_settings(st, voice="en_US-lessac",
                            llm_model="qwen3:8b", local_only=False,
                            path=tmp_path / "config.yaml")
     # the live config was updated
     assert st.config.voice == "en_US-lessac"
-    assert st.config.style == "lecture"
     assert st.config.llm_model == "qwen3:8b"
     assert st.config.local_only is False
     # and it was written to disk
@@ -140,14 +130,14 @@ def test_save_settings_ignores_unset(tmp_path):
 
 
 def test_save_settings_writes_only_durable_fields(tmp_path):
-    st = _state(llm_model="m", voice="v", style="narrative", local_only=True,
+    st = _state(llm_model="m", voice="v", local_only=True,
                 playback="system")
     save_settings(st, llm_model="m", path=tmp_path / "config.yaml")
     written = (tmp_path / "config.yaml").read_text()
     # transient per-run fields must not leak into the durable file
     assert "pdf_path" not in written
     # durable fields are present
-    for key in ("llm_model", "voice", "style", "local_only", "playback"):
+    for key in ("llm_model", "voice", "local_only", "playback"):
         assert key in written
 
 
@@ -211,10 +201,10 @@ def test_ws_set_model_and_local_only(tmp_path, monkeypatch):
     assert reloaded.llm_model == "qwen3:8b"
 
 
-def test_ws_set_voice_and_style_resync(tmp_path, monkeypatch):
-    """The M2.5 live-switch family (voice + style): a `state` reply carries the
-    new value back so the viewer can resync its pickers. (These affect this
-    connection's read; they are persisted only when the user then clicks "Save".)"""
+def test_ws_set_voice_resync(tmp_path, monkeypatch):
+    """The M2.5 live-switch family (voice): a `state` reply carries the
+    new value back so the viewer can resync its pickers. (This affects this
+    connection's read; it is persisted only when the user then clicks "Save".)"""
     from fastapi import FastAPI
     from starlette.testclient import TestClient
 
@@ -235,11 +225,6 @@ def test_ws_set_voice_and_style_resync(tmp_path, monkeypatch):
         reply = ws.receive_json()
         assert reply["type"] == "state"
         assert reply["voice"] == "en_US-lessac"
-
-        ws.send_json({"cmd": "set_style", "style": "lecture"})
-        reply = ws.receive_json()
-        assert reply["type"] == "state"
-        assert reply["style"] == "lecture"
 
 
 def test_ws_set_model_accepts_model_key_and_local_only_defaults_true(

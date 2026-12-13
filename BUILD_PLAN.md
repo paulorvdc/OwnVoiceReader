@@ -674,8 +674,8 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
 > 3 of the 4 — the graceful A2 fallback, by design); the `regenerate_vision`
 > reply verified over a real socket._
 
-### M8 - Qwen-TTS as a second option for the TTS engine _status: []. not started_
-- [ ] add Qwen-TTS as an optional TTS engine, respecting the following:
+### M8 - Qwen-TTS as a second option for the TTS engine _status: [x] done · awaiting your manual check · **not committed**_
+- [x] add Qwen-TTS as an optional TTS engine, respecting the following:
   - Qwen-TTS is a heavier TTS model so it should have a warning next to it in the menu;
   - package the required pypi library (i.e. qwen-tts) but download the required model on first use;
   - add `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` which can accept natural language instructions to customize reading style and `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` as a smaller model option that does not change voice behavior after an instruct;
@@ -713,6 +713,99 @@ and **`📝 comment:`** lines for your input. **Do not start coding until Sectio
         | Sohee | Warm Korean female voice with rich emotion. | Korean |
     - the `instruct` should then be a short natural language description of the tone and have `speak in a calm and clear academic tone` as default and appearing as such in a rectangular text box in the UI and the remaining descritptions in the docs pointing to the original repo (https://github.com/QwenLM/Qwen3-TTS)
     - `language` should follow the desired one for the text (only english supported for now but multi-lingual coming in the future)
+
+> 📝 comment: _**M8 done 2026-12-13 — awaiting your manual check; NOT committed.**_
+>
+> _**Engine.** New `voice/qwen_engine.py` — `QwenTtsEngine` honors the same
+> `TtsEngine` contract as Piper (WAV bytes out, `available` instead of raising,
+> `TtsUnavailable` on failure), so the orchestrator / WS transport / viewer need
+> **no branching on the engine**. The `qwen_tts` library is imported **lazily**
+> inside methods (the `llm/client.py` ollama pattern) — a bare core install never
+> touches it — and the model **weights download on first use** (a one-time fetch
+> from Hugging Face); `prefetch()` warms it in a background daemon thread when the
+> engine is selected, so the one-time download never stalls playback. Constants:
+> `QWEN_MODELS` (1.7B + 0.6B, with a `supports_instruct` flag), `QWEN_SPEAKERS`
+> (the 9-timbre table — the single source for the viewer's dropdown), and the
+> defaults (Aiden · 1.7B · "speak in a calm and clear academic tone"). The
+> **instruct is omitted for the 0.6B model** (it has no instruction control) and
+> for an empty one. `language` is pinned to "English" (v1 is english-only)._
+>
+> _**Selection.** `config.tts_engine` ("piper" default | "qwen3-tts") + the
+> `qwen_model` / `qwen_speaker` / `qwen_instruct` settings — each with an
+> `OWNVOICEREADER_*` env var, a `--tts-engine` CLI flag, and `PERSIST_FIELDS`
+> (💾 Save persists them). `build_tts_engine` picks Qwen only when the preference
+> is set **and** the extra is installed; a missing extra **degrades to Piper with
+> a warning**, never a crash._
+>
+> _**Server.** `_voice_info` reports the engine choices + the Qwen option table
+> (models / speakers / current settings); new WS commands `set_tts_engine`
+> (rebuilds + swaps the shared engine, starts the prefetch, notifies on a
+> fallback) and `set_qwen_speaker` / `set_qwen_instruct` / `set_qwen_model` (each
+> replies with a `state` frame); `Orchestrator.status()` carries the engine +
+> Qwen fields so a reconnect resyncs the UI._
+>
+> _**Viewer.** A **TTS engine** group in the settings sidebar — `Piper (light ·
+> default)` / `Qwen3-TTS ⚠ heavier — one-time download, slower on CPU` (the ⚠ is
+> the warning; the option is disabled with an install hint when the extra is
+> absent). Selecting Qwen reveals the **model** + **speaker** ("Speaker (Native
+> language)") dropdowns and the rectangular **style-instruction** text box
+> (pre-filled with the default; a hint points at the Qwen3-TTS repo for more), and
+> hides the Piper voice dropdown (Qwen uses speakers). The 0.6B model greys the
+> instruct box with a note. `transport.js` is esprima-clean._
+>
+> _**Packaging.** New `qwen = ["qwen-tts>=0.1.1"]` extra, **included in `[all]`**
+> (your call). Docs: quickstart §5.3 + README — the **CUDA-first** install
+> (`torch`/`torchaudio` `+cu130`, **flash-attn prioritized** — the engine uses it
+> automatically when present) with a **CPU fallback** (`+cpu` builds)._
+>
+> _**Verified.** +29 hermetic tests in `tests/test_qwen_tts.py` (engine
+> contract, selection + Piper fallback, the synthesis call args / instruct
+> omission, prefetch + live model switch, the CUDA-first / CPU-fallback load
+> kwargs, config layering + persistence, the API + WS surface) → **332 pass**;
+> the no-credentials guard still passes. Live server smoke: `/api/info` reports
+> both engines + the Qwen table, `/api/save` persists the new fields. The
+> `ownvoicereader` conda env has the CUDA stack (`torch 2.14.1+cu130`, RTX 5070
+> detected, `_load_kwargs()` → `cuda:0` + bfloat16). **A live listen (real model
+> download + synthesis) is the remaining manual step.**_
+>
+> _**M8 follow-up (same session, before the manual check).** Two refinements you
+> asked for after the first pass: **(1) the reader-style mechanism is gone
+> entirely** — it never worked and is stale now that Qwen3-TTS carries the style
+> control (the `instruct` box). First the viewer stopped showing/saving a `style`
+> (and the Piper voice group hides entirely while Qwen is the engine); then, on
+> your call, the **whole mechanism** came out: `voice/styles.py` deleted, the
+> `style` param dropped from the `TtsEngine` interface (`synthesize` /
+> `_synthesize_sync`), and `config.style` / `--style` / the `set_style` WS command
+> / `status()["style"]` / `_voice_info()["styles"]` / `save_settings(style=…)` /
+> `OWNVOICEREADER_STYLE` all removed, docs cleaned to match. **Piper keeps its
+> previous default reading** — the old `academic-calm` params are now fixed
+> constants (`PIPER_LENGTH_SCALE=1.05`, `PIPER_NOISE_SCALE=0.55`,
+> `PIPER_SENTENCE_SILENCE=0.35`), so its voice is unchanged; espeak just uses its
+> own default speed. **(2) the lookahead buffer is raised from 1 to
+> `MAX_LOOKAHEAD = 3`** — up to three *upcoming* cues are synthesized and held in
+> the background, so the heavier Qwen voice (slower synthesis) can't stall the
+> reader between cues; the server's playhead is still the single source of truth
+> and only `continue` advances it (M1.5), so a held cue is played exactly once, in
+> order. The two style-mechanism tests came out with it → suite **330 pass** (was
+> 332), `transport.js` esprima-clean._
+>
+> _**M8 follow-up 2 (same session, before the manual check).** Four small
+> **settings-panel** refinements around the Qwen `instruct` box: **(1) the current
+> instruct is shown *outside* the typing box** — a read-only line (`#qwen-instruct-current`,
+> "Current: …") under the box, so a pending edit is never confused with what is
+> actually being spoken. **(2) the whole instruct block disappears with 0.6B** —
+> label + typing box + Apply + the current line are wrapped in `#qwen-instruct-block`
+> and simply hidden (not greyed) when the selected model has `supports_instruct:
+> false`; the old "0.6B does not use style instructions" note (and its `.warn` CSS)
+> came out with it. **(3) an Apply button confirms the typing box** — the textarea no
+> longer auto-sends on `change`; it sends `set_qwen_instruct` only when **Apply** is
+> clicked, so edits take effect from the *next* cues; a `state` frame overwrites the
+> box only when it is not focused, protecting un-applied edits. **(4) consistent top
+> padding between each field's box and the next field's title** — every `.set-group`
+> label now carries a uniform `margin-top: 12px` (zeroed for a group's first title),
+> with `#qwen-group` / `#qwen-instruct-block` adding their own top padding, so the
+> stacked Qwen fields (and the vision group's) no longer sit flush. Viewer-only →
+> +0 tests; suite still **330 pass**, `transport.js` esprima-clean._
 
 
 ---

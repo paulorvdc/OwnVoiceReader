@@ -10,11 +10,8 @@ from pathlib import Path
 import pytest
 
 from ownvoicereader.voice import (
-    STYLES,
     build_tts_engine,
     ensure_default_voice,
-    get_style,
-    style_names,
 )
 from ownvoicereader.voice.tts_engine import wrap_pcm16_le
 
@@ -31,16 +28,6 @@ def test_wrap_pcm16_le_header():
         assert w.getnchannels() == 1
         assert w.getframerate() == 22050
         assert w.getnframes() == 1000
-
-
-def test_styles_present():
-    names = style_names()
-    for s in ("academic-calm", "quick-scan", "narrative", "lecture"):
-        assert s in names
-    assert get_style("quick-scan").name == "quick-scan"
-    # Unknown style falls back to the default.
-    assert get_style("does-not-exist").name == "academic-calm"
-    assert "length_scale" in STYLES["academic-calm"].to_dict()
 
 
 def test_build_engine_or_none():
@@ -71,7 +58,6 @@ def test_piper_uses_file_output_not_stdout(monkeypatch, tmp_path):
     must stay on the file path on every platform. Model-free + deterministic: subprocess.run
     is mocked, so this runs on every push with no build and no voice model."""
     import ownvoicereader.voice.tts_engine as mod
-    from ownvoicereader.voice.styles import get_style
     from ownvoicereader.voice.tts_engine import PiperEngine
 
     # A resolvable model (so _model_path() succeeds) + a "binary" that exists. Its contents
@@ -85,7 +71,6 @@ def test_piper_uses_file_output_not_stdout(monkeypatch, tmp_path):
     (onnx.with_suffix(".onnx.json")).write_text('{"sampling_rate": 22050}')
 
     eng = PiperEngine(binary=str(fake_bin), voice_dir=voice_dir, self_mode=False)
-    style = get_style("academic-calm")
 
     captured = {}
     WAV = b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 16 + b"data" + b"\x00" * 200
@@ -104,7 +89,7 @@ def test_piper_uses_file_output_not_stdout(monkeypatch, tmp_path):
 
     monkeypatch.setattr(mod.subprocess, "run", fake_run)
 
-    result = eng._synthesize_sync("hello world, a non-empty cue", style, None)
+    result = eng._synthesize_sync("hello world, a non-empty cue", None)
 
     cmd = captured["cmd"]
     assert "--output-dir" in cmd, "must write Piper's WAV to a temp file, not a stdout pipe"

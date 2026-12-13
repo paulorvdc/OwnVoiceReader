@@ -191,9 +191,8 @@ def _run_headless(config: Config) -> int:
     llm = get_llm_client(state)
     player = build_player(config)
     orch = Orchestrator(doc, tts, config, llm=llm)
-    log.info("headless read: %d cue(s), engine=%s, style=%s, vision=%s",
+    log.info("headless read: %d cue(s), engine=%s, vision=%s",
              orch.n, tts.name if tts else "none",
-             (config.style or "academic-calm"),
              getattr(llm, "name", "none"))
 
     spoken = 0

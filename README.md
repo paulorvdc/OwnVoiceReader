@@ -4,7 +4,7 @@
 
 OwnVoiceReader is a lightweight **local web app** that renders an academic PDF,
 lets you read the **whole paper** (jumping between its **sections**) aloud in a
-chosen **voice + style**, and uses
+chosen **voice**, and uses
 **your LLM** (the local Ollama server you run) to explain
 figures and tables **at the right moment**. Text and scanned (OCR) PDFs are
 handled interchangeably.
@@ -151,8 +151,7 @@ What works today:
   **2-column layout in the right order** (left column fully, then the right),
   with a follow-along highlight, a "now reading" bar, and a live transcript.
 - ✅ **Voice controls** — play / pause / resume / **stop / skip / replay**
-  (media-style), and live **voice + style** switching (4 styles:
-  *academic-calm, quick-scan, narrative, lecture*).
+  (media-style), and live **voice** switching.
 - ✅ **Headless read** — `ownvoicereader paper.pdf --auto --no-browser` speaks
   the whole paper to a system or null player (no browser needed).
 - ✅ **Figures & tables + optional vision** (M2 + M2.5) — at each `Fig. 3` /
@@ -181,10 +180,10 @@ What works today:
   cheaply (import-only, ~1 ms) but its **model is loaded only when a sparse page
   actually needs it**. **Without the `[ocr]` extra the reader still runs** and
   simply leaves a scanned page unread (graceful, never a crash).
-- ✅ **Config file + live switching** (M4) — your **model / voice / style / local-only
+- ✅ **Config file + live switching** (M4) — your **model / voice / local-only
   / Ollama host** choices live in a `~/.ownvoicereader/config.yaml` file that the
   viewer's **💾 Save** button writes, and that is read on launch. The settings
-  **switch live** in the UI (a model picker, a voice + style picker, a local-only
+  **switch live** in the UI (a model picker, a voice picker, a local-only
   toggle, and a **⟳ Refresh models** button that re-points the vision LLM at a
   *different* Ollama host — each takes effect immediately via a WS frame and can be
   **saved** to the file with one click). Resolution layers, highest precedence last:
@@ -203,7 +202,7 @@ What works today:
   follow-along reader — the cue being *heard* enlarged and centred with dimmed
   neighbours, a one-button **theme cycler** (light high-contrast *default* → dark
   high-contrast → **Dracula**), a responsive **settings side bar** (drag-drop,
-  voice + style, the vision group, local-only + **💾 Save**), and the markdown of the
+  voice, the vision group, local-only + **💾 Save**), and the markdown of the
   table/figure being explained shown alongside.
 - ✅ **Native desktop binaries** (M6 — the other headline feature of `v0.2.0`): a
   **single, self-contained, offline** package per OS (**AppImage** + a native
@@ -431,11 +430,41 @@ ownvoicereader path/to/scanned.pdf --auto     # headless read of a scan
 
 ---
 
+### (Optional) Qwen3-TTS — natural voices + style instructions (M8)
+
+A **second TTS engine** — **Qwen3-TTS** — with natural-sounding voices and
+natural-language *style* control ("speak in a calm and clear academic tone").
+Piper stays the light default; Qwen3-TTS is **opt-in and heavier**, so you choose
+it in the viewer's **TTS engine** dropdown (the ⚠ marks it) or with
+`--tts-engine qwen3-tts` / `OWNVOICEREADER_TTS_ENGINE=qwen3-tts`. Its model
+weights download **on first use** (a one-time fetch from Hugging Face, like
+`pip install`); after that, synthesis is fully local:
+
+```bash
+pip install -e ".[qwen]"         # 1. add the qwen-tts library (the ML stack)
+```
+
+- **CUDA first** (a GPU makes it fast): the PyPI stack ships CUDA builds. If your
+  env already pins a **CPU-only** torch, align it to the CUDA builds:
+  `pip install "torch==2.14.1+cu130" "torchaudio==2.11.0+cu130" --index-url https://download.pytorch.org/whl/cu130`
+- **CPU fallback** (no GPU): `pip install "torch==2.14.1+cpu" "torchaudio==2.11.1+cpu" --index-url https://download.pytorch.org/whl/cpu`
+- **flash-attn** (optional, GPU): the engine uses it **automatically when present**
+  to lower GPU memory use (`pip install flash-attn --no-build-isolation`).
+- The **speaker** is required — the dropdown lists the 9 timbres as "Speaker
+  (Native language)"; the **style instruction** is a text box (default "speak in a
+  calm and clear academic tone"; more ideas in the
+  [Qwen3-TTS repo](https://github.com/QwenLM/Qwen3-TTS)). Only the **1.7B** model
+  uses the instruction — the **0.6B** model is smaller/faster without it.
+- If the ML stack can't load (a mismatched torch/torchaudio), the engine
+  **degrades gracefully** — a notice per cue, never a crash.
+
+---
+
 ### Config file — your settings, saved (M4)
 
-Your **model / voice / style / local-only / Ollama host** choices are saved to
+Your **model / voice / local-only / Ollama host** choices are saved to
 `~/.ownvoicereader/config.yaml` and read on launch. In the viewer's settings group
-you can **switch them live** (a model picker, a voice + style picker, a local-only
+you can **switch them live** (a model picker, a voice picker, a local-only
 toggle, and a **⟳ Refresh models** button that re-points the vision LLM at a
 *different* Ollama host and re-probes its model list — each takes effect at once) and
 then click **💾 Save** to write them to the file. On the next launch the saved
@@ -455,7 +484,8 @@ never crashes). Point it elsewhere with `OWNVOICEREADER_CONFIG=path/to/config.ya
 
 The file holds only *durable settings* — `host`, `port`, `open_browser`,
 `local_only`, `playback`, `director`, `llm_provider`, `llm_model`, `ollama_host`,
-`voice`, `style`. The per-run `pdf_path` argument is never
+`voice`, `tts_engine`, `qwen_model`, `qwen_speaker`, `qwen_instruct`. The
+per-run `pdf_path` argument is never
 written, and **no secrets are ever persisted** (A6) — provider keys stay in the OS
 environment. A host *endpoint* (`ollama_host`) is not a secret, so it is saved.
 A sample:
@@ -465,15 +495,17 @@ A sample:
 llm_model: lfm3-vl:2b
 ollama_host: http://10.0.0.5:11434
 voice: en_US-lessac
-style: academic-calm
 local_only: true
+tts_engine: piper
+qwen_speaker: Aiden
+qwen_instruct: speak in a calm and clear academic tone
 ```
 
 > **Scope note:** switching the *vision model* or the *Ollama host* is live for the
 > **next** document load / re-read — the open document's figure/table descriptions are
 > computed in the background, so the new model/host fully takes effect when you load a
 > new paper. The **⟳ Refresh models** button re-probes the (possibly new) host *now*,
-> repopulating the model picker + badge without a page reload. Voice + style switch
+> repopulating the model picker + badge without a page reload. Voice switches
 > instantly mid-read.
 
 ---
@@ -525,7 +557,6 @@ ownvoicereader/            # the Python package
 ├─ model.py                # Block / ReadingDocument / Reference / ReadingEvent
 ├─ config.py               # defaults → env (OWNVOICEREADER_*) → CLI flags
 ├─ voice/
-│  ├─ styles.py            # 4 presets: academic-calm / quick-scan / …
 │  ├─ tts_engine.py        # Piper (local) + espeak-ng fallback, WAV wrap
 │  └─ player.py            # system (aplay) / null / browser players
 ├─ reader/
@@ -596,7 +627,6 @@ Environment variables (prefix `OWNVOICEREADER_`):
 | `OWNVOICEREADER_OLLAMA_HOST` | `http://localhost:11434` | the Ollama server the vision LLM uses (M4); the **saved** host, overridable by env, settable live via the ⟳ Refresh button |
 | `OLLAMA_HOST` | `http://localhost:11434` | the Ollama server — the `ollama` library's own var, used as the fallback when no host is saved |
 | `OWNVOICEREADER_VOICE` | `en_US-lessac-medium` | Piper voice id |
-| `OWNVOICEREADER_STYLE` | `academic-calm` | TTS style preset |
 | `OWNVOICEREADER_VOICE_DIR` | `~/.cache/ownvoicereader/voices` | Piper voice dir |
 | `OWNVOICEREADER_PIPER_BIN` | auto (env `piper`) | override Piper binary path |
 | `OWNVOICEREADER_ESPEAK_BIN` | auto | override espeak-ng binary path |
@@ -615,7 +645,7 @@ pytest            # hermetic: generates its own PDF fixtures
 
 M1 adds `tests/test_reading_order.py` (2-column ordering, gutter detection,
 page-number / stray-line filtering, a generated 2-column PyMuPDF PDF) and
-`tests/test_voice.py` (WAV wrapping + style presets; a Piper smoke test that
+`tests/test_voice.py` (WAV wrapping; a Piper smoke test that
 skips cleanly when no engine is present). M3 adds `tests/test_ocr.py` — the
 "same shape" contract (OCR `Line`/`Block` tagged `source=ocr`), the pixel→PDF
 geometry mapping, graceful degradation, and a **conditional parity test** that
@@ -624,16 +654,16 @@ typed twin's content (skipping itself when the `[ocr]` extra or sample is
 absent). M4 adds `tests/test_config.py` (the layering: defaults →
 `config.yaml` → env → CLI, type coercion, graceful missing/malformed files, the
 path override, and a save→load round-trip) and `tests/test_m4.py` (the
-orchestrator's live `set_model` / `set_voice` / `set_style` / `set_local_only`
+orchestrator's live `set_model` / `set_voice` / `set_local_only`
 setters, the `POST /api/save` writer, and the `/api/info` `settings` payload).
 It also hardens the M4 surface: `tests/test_llm_client.py` pins the
 `OllamaClient` model-list cache (empty before a probe, cached after, cached even
 when the configured model is absent, and cleared by `refresh`); `tests/test_m4.py`
-adds the orchestrator's robustness cases (an unknown style degrades to the default,
-`status` with no shared config) and the WS edge branches (the `"model"` key alias,
-the default-`True` `local_only`, and the `set_voice`/`set_style` `state` resync);
+adds the orchestrator's robustness cases (`status` with no shared config)
+and the WS edge branches (the `"model"` key alias,
+the default-`True` `local_only`, and the `set_voice` `state` resync);
 and `tests/test_server_api.py` covers the `_settings_payload` fallbacks
-(style → default preset, model → `DEFAULT_MODEL`) and an empty-body `POST /api/save`.
+(model → `DEFAULT_MODEL`, engine → `piper`) and an empty-body `POST /api/save`.
 The Ollama **host control** adds the `set_ollama_host` path end-to-end: `tests/test_llm_client.py`
 (`build_llm_client` honors `config.ollama_host`, `OllamaClient.set_host` re-points and
 invalidates the handle + caches, the null client is a no-op), `tests/test_m4.py`

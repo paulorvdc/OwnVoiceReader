@@ -57,6 +57,12 @@ ocr = ["rapidocr>=3.0", "pytesseract>=0.3"]
 # The client talks to a *local* Ollama server via the `ollama` library (M2.5);
 # the default model is `lfm3-vl:2b`. No cloud, no litellm, no httpx.
 vision = ["ollama>=0.6"]
+# M8: Qwen3-TTS — a second, heavier TTS engine with natural, natural-language
+# controllable voices (custom voice + style instructions). The `qwen-tts`
+# library pulls in a heavy ML stack (transformers / torchaudio / soundfile /
+# …), so it stays an extra; the model weights download from Hugging Face on
+# first use (a one-time fetch, like `pip install`), into the HF cache.
+qwen = ["qwen-tts>=0.1.1"]
 test = ["pytest>=8", "httpx2>=2.17"]
 # M6 desktop host: open the viewer in its own native window via pywebview's Qt
 # backend (QtWebEngine) — self-contained, so a packaged binary bundles it cleanly.
@@ -67,7 +73,7 @@ desktop = [
     "PySide6>=6.6",
 ]
 all = [
-    "ownvoicereader[server,ocr,vision]",
+    "ownvoicereader[server,ocr,vision,qwen]",
 ]
 
 [project.scripts]

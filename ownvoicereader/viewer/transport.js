@@ -45,7 +45,6 @@
     btnNext: $("btn-next"),
     btnReplay: $("btn-replay"),
     progress: $("progress"),
-    styleSelect: $("style-select"),
     voiceSelect: $("voice-select"),
     // M4: live model picker + local-only toggle + "Save settings" button.
     modelSelect: $("model-select"),
@@ -57,6 +56,17 @@
     // M7: the re-generate explanations button + its filled/total count.
     regenVision: $("regen-vision"),
     regenCount: $("regen-count"),
+    // M8: the TTS engine picker + the Qwen3-TTS options (model / speaker /
+    // style instruction) shown only when Qwen3-TTS is selected.
+    engineSelect: $("engine-select"),
+    qwenGroup: $("qwen-group"),
+    qwenModelSelect: $("qwen-model-select"),
+    qwenSpeakerSelect: $("qwen-speaker-select"),
+    qwenInstructBlock: $("qwen-instruct-block"),
+    qwenInstruct: $("qwen-instruct"),
+    qwenInstructApply: $("qwen-instruct-apply"),
+    qwenInstructCurrent: $("qwen-instruct-current"),
+    voiceGroup: $("voice-group"),
     // M5 C5: the settings side bar + its header toggles (☰ settings overlay + the
     // single 📄/📖 panel cycler that swaps PDF ↔ 'now reading' on narrow windows) +
     // the in-card drag-drop + open button (which reuse the landing's hidden input).
@@ -278,6 +288,13 @@
   // =====================================================================
   let reader = null;
 
+  // M8: the lookahead buffer — up to this many *upcoming* cues are synthesized
+  // and held in the background, so a slower engine (Qwen3-TTS) can't stall the
+  // reader between cues. The server's playhead is the single source of truth and
+  // only `continue` advances it (M1.5), so a held cue is still played exactly
+  // once, in order.
+  const MAX_LOOKAHEAD = 3;
+
   class Reader {
     constructor() {
       this.ws = null;
@@ -305,8 +322,14 @@
       this.vision = null;
       // M4: live settings (mirrored onto the UI; sent back on a `state` frame).
       this.model = null;
-      this.style = null;
       this.localOnly = true;
+      // M8: the TTS engine + its Qwen3-TTS settings (mirrored from the state
+      // frame; the engine's option tables ride on the `voice` payload).
+      this.ttsEngine = "piper";
+      this.qwenModel = null;
+      this.qwenSpeaker = null;
+      this.qwenInstruct = null;
+      this._qwenModels = [];
       this.onStatus = null;
       this.reconnectAttempts = 0;
       this._reconnectGaveUp = false;
@@ -398,11 +421,17 @@
       this.vision = msg.vision || { available: false, installed: false, model: null, models: [] };
       // M4: the current live settings come from the orchestrator's status frame.
       const st = msg.state || {};
-      this.style = st.style || "academic-calm";
       this.model = st.llm_model || this.vision.model || null;
       this.localOnly = st.local_only !== undefined ? st.local_only : true;
       if (el.localOnlyChk) el.localOnlyChk.checked = this.localOnly;
+      // M8: the TTS engine + its Qwen3-TTS settings ride on the state frame
+      // too (defaults resolved server-side), so a reconnect resyncs them.
+      this.ttsEngine = st.tts_engine || "piper";
+      this.qwenModel = st.qwen_model || null;
+      this.qwenSpeaker = st.qwen_speaker || null;
+      this.qwenInstruct = st.qwen_instruct;
       this.updateVoiceUI();
+      this.updateEngineUI();
       this.updateModelUI();
       this.updateVisionUI();
       // M7: the re-generate button's status rides on the hello `state` frame
@@ -532,7 +561,7 @@
 
     maybeFetchMore() {
       if (!this.playing) return;
-      if (this.queue.length >= 1) return;      // already have the next one
+      if (this.queue.length >= MAX_LOOKAHEAD) return;   // the buffer is full (up to 3 next)
       if (this.waitingForCue) return;
       this.waitingForCue = true;
       this.send({ cmd: "continue" });
@@ -556,9 +585,6 @@
       if (s.state) this.state = s.state;
       this.setProgress(s.pos, s.n);
       if (s.voice) { this.voice.voice = s.voice; }
-      if (s.style && el.styleSelect && el.styleSelect.value !== s.style) {
-        el.styleSelect.value = s.style;
-      }
       // M4: a `set_model` / `set_local_only` reply carries the new value back so
       // the picker + toggle resync (and so another tab's choice is reflected).
       if (s.llm_model != null && el.modelSelect) {
@@ -568,6 +594,34 @@
       if (s.local_only != null && el.localOnlyChk) {
         this.localOnly = s.local_only;
         el.localOnlyChk.checked = s.local_only;
+      }
+      // M8: an engine / Qwen-settings reply carries the new value back so the
+      // engine group resyncs (and another tab's choice is reflected).
+      if (s.tts_engine != null && s.tts_engine !== this.ttsEngine) {
+        this.ttsEngine = s.tts_engine;
+        if (el.engineSelect) el.engineSelect.value = this.ttsEngine;
+        this._syncEngineUI();
+      }
+      if (s.qwen_model != null && el.qwenModelSelect
+          && el.qwenModelSelect.value !== s.qwen_model) {
+        this.qwenModel = s.qwen_model;
+        el.qwenModelSelect.value = s.qwen_model;
+        this._syncEngineUI();
+      }
+      if (s.qwen_speaker != null && el.qwenSpeakerSelect
+          && el.qwenSpeakerSelect.value !== s.qwen_speaker) {
+        this.qwenSpeaker = s.qwen_speaker;
+        el.qwenSpeakerSelect.value = s.qwen_speaker;
+      }
+      if (s.qwen_instruct != null) {
+        this.qwenInstruct = s.qwen_instruct;
+        this._renderInstructCurrent();
+        // Only overwrite the typing box when it is *not* focused, so a pending
+        // (un-applied) edit is never clobbered by a state frame.
+        if (el.qwenInstruct && document.activeElement !== el.qwenInstruct
+            && el.qwenInstruct.value !== s.qwen_instruct) {
+          el.qwenInstruct.value = s.qwen_instruct;
+        }
       }
       if (s.section) this.updateSection(s.section);
       // A `next_section`/`prev_section` reply: the server moved the playhead and
@@ -715,11 +769,6 @@
     }
 
     updateVoiceUI() {
-      const styles = (this.voice && this.voice.styles) || ["academic-calm", "quick-scan", "narrative", "lecture"];
-      el.styleSelect.innerHTML = styles.map((s) => `<option value="${s}">${s}</option>`).join("");
-      el.styleSelect.disabled = false;
-      if (this.style) el.styleSelect.value = this.style;
-      el.styleSelect.onchange = () => this.send({ cmd: "set_style", style: el.styleSelect.value });
       const voices = (this.voice && this.voice.voices) || [];
       if (voices.length) {
         el.voiceSelect.innerHTML = voices.map((v) => `<option value="${v}">${v}</option>`).join("");
@@ -740,6 +789,112 @@
           "beforeend",
           ` <span class="badge voice" title="Local voice: ${this.voice.engine}">voice: ${this.voice.engine}</span>`);
       }
+    }
+
+    // M8: the TTS engine picker + the Qwen3-TTS options. Piper (core) is
+    // always an option; Qwen3-TTS (heavier — a one-time multi-GB model
+    // download on first use, slower on CPU) is listed only when its [qwen]
+    // extra is installed (`voice.qwen.installed`). When Qwen3-TTS is
+    // selected, its model / speaker dropdowns + the style-instruction box
+    // appear and the whole Piper voice group hides (Qwen uses *speakers*, not
+    // Piper voices). Every change is sent live (a `state` reply resyncs it);
+    // "Save" persists it to config.yaml.
+    updateEngineUI() {
+      if (!el.engineSelect) return;
+      const q = (this.voice && this.voice.qwen) || {};
+      this._qwenModels = q.models || [];
+      if (!this.voice || !this.voice.available) {
+        el.engineSelect.disabled = true;
+        return;
+      }
+      // The ⚠ option is disabled (with an install hint) when the extra is absent.
+      const qwenOpt = el.engineSelect.querySelector('option[value="qwen3-tts"]');
+      if (qwenOpt) {
+        qwenOpt.disabled = !q.installed;
+        qwenOpt.title = q.installed
+          ? "Heavier: a one-time multi-GB model download on first use; slower on CPU."
+          : "Not installed — pip install 'ownvoicereader[qwen]'";
+      }
+      el.engineSelect.disabled = false;
+      if (this.ttsEngine) el.engineSelect.value = this.ttsEngine;
+      el.engineSelect.onchange = () => {
+        this.ttsEngine = el.engineSelect.value;
+        this.send({ cmd: "set_tts_engine", engine: this.ttsEngine });
+        this._syncEngineUI();   // optimistic: show/hide the Qwen options at once
+      };
+      // The Qwen model options (the server's table: id + label + whether it
+      // supports style instructions).
+      if (el.qwenModelSelect) {
+        el.qwenModelSelect.innerHTML = this._qwenModels.map((m) =>
+          `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label || m.id)}</option>`).join("");
+        el.qwenModelSelect.disabled = false;
+        if (this.qwenModel) el.qwenModelSelect.value = this.qwenModel;
+        el.qwenModelSelect.onchange = () => {
+          this.qwenModel = el.qwenModelSelect.value;
+          this.send({ cmd: "set_qwen_model", model: this.qwenModel });
+          this._syncEngineUI();
+        };
+      }
+      // The Qwen speaker options — "Speaker (Native language)", the voice
+      // description as the tooltip (the server's speaker table).
+      if (el.qwenSpeakerSelect) {
+        const speakers = q.speakers || [];
+        el.qwenSpeakerSelect.innerHTML = speakers.map((s) =>
+          `<option value="${escapeHtml(s.name)}" title="${escapeHtml(s.description || "")}">` +
+          `${escapeHtml(s.name)} (${escapeHtml(s.native || "")})</option>`).join("");
+        el.qwenSpeakerSelect.disabled = false;
+        if (this.qwenSpeaker) el.qwenSpeakerSelect.value = this.qwenSpeaker;
+        el.qwenSpeakerSelect.onchange = () => {
+          this.qwenSpeaker = el.qwenSpeakerSelect.value;
+          this.send({ cmd: "set_qwen_speaker", speaker: this.qwenSpeaker });
+        };
+      }
+      // The style-instruction box (a short natural-language description of the
+      // tone). It is *not* sent live any more: the user types, then clicks
+      // **Apply** to confirm it for the next cues. The read-only line under the
+      // box shows the *current* (active) instruct, so a pending edit is never
+      // confused with what is actually being spoken.
+      if (el.qwenInstruct) {
+        el.qwenInstruct.disabled = false;
+        if (this.qwenInstruct != null) el.qwenInstruct.value = this.qwenInstruct;
+      }
+      if (el.qwenInstructApply) {
+        el.qwenInstructApply.onclick = () => {
+          if (!el.qwenInstruct) return;
+          this.qwenInstruct = el.qwenInstruct.value;
+          this.send({ cmd: "set_qwen_instruct", instruct: this.qwenInstruct });
+          this._renderInstructCurrent();   // optimistic: show it at once
+        };
+      }
+      this._renderInstructCurrent();
+      this._syncEngineUI();
+    }
+
+    // M8: show the Qwen options only while Qwen3-TTS is the selected engine;
+    // hide the whole Piper voice group then (Qwen uses speakers, not Piper
+    // voices). The 0.6B model has no instruction control, so its *whole*
+    // instruct block (label + typing box + Apply + the current line) simply
+    // disappears — it is not merely greyed.
+    _syncEngineUI() {
+      const qwen = this.ttsEngine === "qwen3-tts";
+      if (el.qwenGroup) el.qwenGroup.classList.toggle("hidden", !qwen);
+      if (el.voiceGroup) el.voiceGroup.classList.toggle("hidden", qwen);
+      const modelId = el.qwenModelSelect ? el.qwenModelSelect.value : this.qwenModel;
+      const model = this._qwenModels.find((m) => m.id === modelId);
+      const noInstruct = !!(model && model.supports_instruct === false);
+      const showInstruct = qwen && !noInstruct;
+      if (el.qwenInstructBlock) el.qwenInstructBlock.classList.toggle("hidden", !showInstruct);
+      if (el.qwenInstruct) el.qwenInstruct.disabled = !showInstruct;
+      if (el.qwenInstructApply) el.qwenInstructApply.disabled = !showInstruct;
+    }
+
+    // M8: the read-only line under the instruct box showing the *current*
+    // (active) instruction — distinct from the editable box, so a pending
+    // (un-applied) edit is never confused with what is actually spoken.
+    _renderInstructCurrent() {
+      if (!el.qwenInstructCurrent) return;
+      el.qwenInstructCurrent.textContent = this.qwenInstruct
+        ? "Current: " + this.qwenInstruct : "";
     }
 
     // A read-only status badge for the vision LLM (M2.5): green + the model in
@@ -881,10 +1036,15 @@
     async saveSettings() {
       const body = {
         voice: el.voiceSelect.value || null,
-        style: el.styleSelect.value || null,
         llm_model: el.modelSelect.value || null,
         ollama_host: el.ollamaHost ? el.ollamaHost.value.trim() || null : null,
         local_only: el.localOnlyChk ? el.localOnlyChk.checked : null,
+        // M8: the TTS engine + its Qwen3-TTS settings. An *empty* instruct is
+        // meaningful ("speak without an instruction"), so it is sent as-is.
+        tts_engine: el.engineSelect ? el.engineSelect.value || null : null,
+        qwen_model: el.qwenModelSelect ? el.qwenModelSelect.value || null : null,
+        qwen_speaker: el.qwenSpeakerSelect ? el.qwenSpeakerSelect.value || null : null,
+        qwen_instruct: el.qwenInstruct ? el.qwenInstruct.value : null,
       };
       try {
         const data = await getJSON("/api/save", {
@@ -1138,7 +1298,7 @@
       el.ollamaHost.addEventListener("input", () => { hostEdited = true; });
     }
     // The local-only toggle is live (a `set_local_only` frame resyncs it); the
-    // model + voice + style pickers wire their `change` handlers in updateModelUI /
+    // model + voice pickers wire their `change` handlers in updateModelUI /
     // updateVoiceUI so they reference the current reader.
     el.localOnlyChk.addEventListener("change", () => {
       if (reader) reader.send({ cmd: "set_local_only", local_only: el.localOnlyChk.checked });

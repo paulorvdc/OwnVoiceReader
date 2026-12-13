@@ -64,16 +64,18 @@ def load_uploaded(state, content: bytes, filename: str) -> None:
     load_document_by_path(state, str(dest))
 
 
-def save_settings(state, *, voice=None, style=None, llm_model=None,
+def save_settings(state, *, voice=None, llm_model=None,
                   ollama_host=None, local_only=None, playback=None,
-                  path=None) -> dict:
+                  tts_engine=None, qwen_model=None, qwen_speaker=None,
+                  qwen_instruct=None, path=None) -> dict:
     """Apply the user's chosen settings to the live config and persist them to
     config.yaml (the "Save" button, M4).
 
     Each provided value updates ``state.config`` (so it takes effect live for the
     next document load / re-read); unset ones are left as-is. The host (``ollama_host``)
     points the vision client at a different Ollama server; a credential is *never*
-    among these fields. The whole
+    among these fields. M8 adds the TTS-engine choice (``tts_engine``) and the
+    Qwen3-TTS settings (``qwen_model`` / ``qwen_speaker`` / ``qwen_instruct``). The whole
     :class:`~ownvoicereader.config.Config` is then written via the layering
     (defaults -> this file -> env -> CLI), so the file holds *only* the
     user's durable choices. Returns ``{"path", "settings"}`` for the UI.
@@ -83,8 +85,6 @@ def save_settings(state, *, voice=None, style=None, llm_model=None,
     cfg = state.config
     if voice is not None:
         cfg.voice = voice
-    if style is not None:
-        cfg.style = style
     if llm_model is not None:
         cfg.llm_model = llm_model
     if ollama_host is not None:
@@ -93,6 +93,16 @@ def save_settings(state, *, voice=None, style=None, llm_model=None,
         cfg.local_only = bool(local_only)
     if playback is not None:
         cfg.playback = playback
+    if tts_engine is not None:
+        cfg.tts_engine = tts_engine
+    if qwen_model is not None:
+        cfg.qwen_model = qwen_model
+    if qwen_speaker is not None:
+        cfg.qwen_speaker = qwen_speaker
+    # An empty instruct is meaningful ("speak without an instruction"), so the
+    # check is `is not None`, not truthiness.
+    if qwen_instruct is not None:
+        cfg.qwen_instruct = qwen_instruct
     written = save_config(cfg, path)
     return {"path": str(written), "settings": cfg.to_yaml_dict()}
 
@@ -134,11 +144,16 @@ def _settings_payload(state) -> dict:
     cfg = state.config
     return {
         "voice": cfg.voice,
-        "style": cfg.style or "academic-calm",
         "llm_model": cfg.llm_model or resolve_model(cfg),
         "ollama_host": cfg.ollama_host,
         "local_only": cfg.local_only,
         "playback": cfg.playback,
+        # M8: the TTS engine + its Qwen3-TTS settings (the viewer pre-fills
+        # its pickers from these on a bare /api/info, before a WS hello).
+        "tts_engine": cfg.tts_engine or "piper",
+        "qwen_model": cfg.qwen_model,
+        "qwen_speaker": cfg.qwen_speaker,
+        "qwen_instruct": cfg.qwen_instruct,
         "config_path": str(default_config_path()),
     }
 
@@ -211,16 +226,60 @@ def get_ocr_engine(state) -> object | None:
     return getattr(state, "ocr", None)
 
 
+def apply_qwen_settings(state, *, model: str | None = None,
+                        speaker: str | None = None,
+                        instruct: str | None = None) -> dict:
+    """Record a Qwen3-TTS setting (M8) on the live config and — when the
+    shared engine *is* Qwen3-TTS — on the engine itself, so a change takes
+    effect on the **next cue** without a reload ("Save" persists the config).
+
+    ``None`` means "leave that setting alone"; an explicit ``""`` instruct is
+    kept as "speak without an instruction". Returns the resolved settings for
+    the caller's reply."""
+    cfg = state.config
+    if model is not None:
+        cfg.qwen_model = model
+    if speaker is not None:
+        cfg.qwen_speaker = speaker
+    if instruct is not None:
+        cfg.qwen_instruct = instruct
+    engine = getattr(state, "tts", None)
+    if engine is not None and getattr(engine, "name", None) == "qwen3-tts":
+        if model is not None:
+            engine.set_model(model)
+        if speaker is not None:
+            engine.speaker = speaker
+        if instruct is not None:
+            engine.instruct = instruct
+    return _qwen_options(state)
+
+
 def _voice_info(state) -> dict:
-    """Report which local voice/style options exist, *without* audio values."""
+    """Report which local voice options exist, *without* audio values.
+
+    M8: also reports the TTS-engine choices — which engines can run here
+    (``engines``), and the Qwen3-TTS option table (``qwen``: installed flag +
+    the model / speaker lists the viewer's dropdowns are built from).
+    """
     engine = get_tts_engine(state)
     if engine is None:
-        return {"available": False, "engine": None, "voices": [], "styles": []}
+        return {"available": False, "engine": None, "voices": [],
+                "engines": [], "qwen": _qwen_options(state)}
     try:
         voices = engine.list_voices()
     except Exception:  # noqa: BLE001
         voices = []
-    from ..voice import style_names
+
+    # M8: the engine choices — Piper is core (always an option); Qwen3-TTS is
+    # listed only when its extra is installed (the viewer disables the other).
+    engines = ["piper"]
+    try:
+        from ..voice.qwen_engine import qwen_tts_installed
+
+        if qwen_tts_installed():
+            engines.append("qwen3-tts")
+    except Exception:  # pragma: no cover - defensive
+        pass
 
     return {
         "available": True,
@@ -228,7 +287,35 @@ def _voice_info(state) -> dict:
         "sample_rate": getattr(engine, "sample_rate", None),
         "voices": voices,
         "default_voice": getattr(engine, "_voice", None),
-        "styles": style_names(),
+        "engines": engines,
+        "qwen": _qwen_options(state),
+    }
+
+
+def _qwen_options(state) -> dict:
+    """The Qwen3-TTS option table for the viewer (M8): whether the extra is
+    installed, the model / speaker lists, and the *current* settings (resolved
+    with defaults) the dropdowns + instruct box pre-fill from. Cheap: no
+    import of the heavy ``qwen_tts`` library, no model touch."""
+    from ..voice.qwen_engine import (
+        DEFAULT_QWEN_INSTRUCT,
+        DEFAULT_QWEN_MODEL,
+        DEFAULT_QWEN_SPEAKER,
+        QWEN_MODELS,
+        qwen_tts_installed,
+        speaker_labels,
+    )
+
+    cfg = state.config
+    return {
+        "installed": qwen_tts_installed(),
+        "model": getattr(cfg, "qwen_model", None) or DEFAULT_QWEN_MODEL,
+        "speaker": getattr(cfg, "qwen_speaker", None) or DEFAULT_QWEN_SPEAKER,
+        "instruct": (getattr(cfg, "qwen_instruct", None)
+                     if getattr(cfg, "qwen_instruct", None) is not None
+                     else DEFAULT_QWEN_INSTRUCT),
+        "models": [dict(m) for m in QWEN_MODELS],
+        "speakers": speaker_labels(),
     }
 
 
@@ -340,11 +427,15 @@ def build_api_router(state) -> APIRouter:
         saved = save_settings(
             state,
             voice=body.get("voice"),
-            style=body.get("style"),
             llm_model=body.get("llm_model"),
             ollama_host=body.get("ollama_host"),
             local_only=body.get("local_only"),
             playback=body.get("playback"),
+            # M8: the TTS engine + its Qwen3-TTS settings.
+            tts_engine=body.get("tts_engine"),
+            qwen_model=body.get("qwen_model"),
+            qwen_speaker=body.get("qwen_speaker"),
+            qwen_instruct=body.get("qwen_instruct"),
         )
         return JSONResponse({"saved": True, **saved})
 
