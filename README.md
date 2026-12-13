@@ -19,8 +19,14 @@ open a PDF directly — that path exists for headless / CI use
 
 ---
 
-### Current UI with the dark high contrast theme:
+### Current high contrast dark theme UI:
 ![OwnVoiceReader — User Interface reading a paper and explaining a Figure](docs/imgs/OwnVoiceReader-dark-UI.png)
+
+### Current high contrast light theme UI with settings collapsed (ideal for laptop or use in smaller windows):
+![OwnVoiceReader — User Interface reading a paper and explaining a Table](docs/imgs/OwnVoiceReader-light-settings_hidden-UI.png)
+
+### Current dracula theme UI with only now reading showing (ideal for having it anchored on the screen while multi-tasking):
+![OwnVoiceReader — User Interface reading a paper and explaining a Figure](docs/imgs/OwnVoiceReader-dracula-only_now_reading-UI.png)
 
 ---
 
