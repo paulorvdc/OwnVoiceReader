@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import types
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,11 +66,15 @@ def addon_env(tmp_path, monkeypatch):
     addon = tmp_path / "addon"
     monkeypatch.setenv(qi.QWEN_DIR_ENV, str(addon))
     qi.reset_profile_cache()
+    qi.reset_lockfile_cache()
     whls = tmp_path / "whls"
     whls.mkdir()
     packages = [_make_wheel(whls, "qwen-tts", "0.1.1", "qwen_tts"),
                 _make_wheel(whls, "fakepkg", "1.0", "fakepkg")]
-    lock = {"target": "test-target", "flavor": "cpu", "python": "3.12",
+    # The lockfile's Python must be the *running* interpreter's — the
+    # v0.4.2 guard refuses an add-on built for another Python.
+    running_py = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    lock = {"target": "test-target", "flavor": "cpu", "python": running_py,
             "generated": "2026-12-13", "packages": packages,
             "total_bytes": sum(p["size"] for p in packages)}
     lockdir = tmp_path / "lockfiles"
@@ -251,6 +256,34 @@ def test_install_checksum_mismatch_fails_cleanly(addon_env):
     assert qi.install_status()["installed"] is False
 
 
+def test_extract_preserves_the_executable_bit(addon_env, tmp_path):
+    # v0.4.2: the wheel zips carry the unix mode in their entries —
+    # `extractall` drops it, and a helper binary (triton's ptxas) without +x
+    # fails with PermissionError at runtime. The installer restores it.
+    import stat
+    extra = tmp_path / "extra-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(extra, "w") as z:
+        info = zipfile.ZipInfo("fakepkg/bin/helper")
+        info.external_attr = 0o755 << 16       # the unix mode lives here
+        z.writestr(info, b"#!/bin/sh\necho hi\n")
+        plain = zipfile.ZipInfo("fakepkg/plain.txt")
+        plain.external_attr = 0o644 << 16
+        z.writestr(plain, b"x")
+    lock = json.loads((addon_env.lockdir / "test-target.json").read_text())
+    lock["packages"].append({
+        "name": "extra", "version": "1.0", "filename": extra.name,
+        "url": extra.as_uri(),
+        "sha256": hashlib.sha256(extra.read_bytes()).hexdigest(),
+        "size": extra.stat().st_size})
+    (addon_env.lockdir / "test-target.json").write_text(json.dumps(lock))
+    qi.reset_lockfile_cache()
+    qi.install_qwen()
+    helper = qi.lib_dir() / "fakepkg" / "bin" / "helper"
+    plain = qi.lib_dir() / "fakepkg" / "plain.txt"
+    assert helper.stat().st_mode & stat.S_IXUSR
+    assert not (plain.stat().st_mode & stat.S_IXUSR)
+
+
 def test_install_unsupported_machine_fails_cleanly(addon_env, monkeypatch):
     monkeypatch.setattr(qi, "select_target", lambda profile=None: None)
     monkeypatch.setattr(qi, "machine_profile", lambda: {
@@ -300,6 +333,82 @@ def test_load_lockfile_guards(addon_env):
     (addon_env.lockdir / "empty.json").write_text('{"packages": []}')
     with pytest.raises(qi.QwenInstallError, match="no packages"):
         qi.load_lockfile("empty")
+
+
+# --------------------------------------------------------------------------- #
+# v0.4.2 guards — the Python-version door + the frozen-app CA bundle
+# --------------------------------------------------------------------------- #
+def _write_lock(addon_env, python_spec):
+    """Rewrite the fake lockfile's Python spec (and drop the cache)."""
+    lock = json.loads((addon_env.lockdir / "test-target.json").read_text())
+    lock["python"] = python_spec
+    (addon_env.lockdir / "test-target.json").write_text(json.dumps(lock))
+    qi.reset_lockfile_cache()
+
+
+def test_python_ok():
+    running = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    assert qi._python_ok(None) is True     # a missing spec is permissive
+    assert qi._python_ok(running) is True
+    assert qi._python_ok("9.9") is False
+
+
+def test_ensure_qwen_path_skips_a_foreign_python(addon_env):
+    # A cpXX add-on must never shadow the environment's own stack when it
+    # was built for another Python (v0.4.2: this broke every qwen_tts import
+    # in a source run) — the dir stays off sys.path.
+    qi.install_qwen()                       # matching Python -> exposed
+    lib = str(qi.lib_dir())
+    assert lib in sys.path
+    marker = json.loads(qi.marker_path().read_text())
+    marker["lockfile"]["python"] = "9.9"    # pretend it was built for 9.9
+    qi.marker_path().write_text(json.dumps(marker))
+    while lib in sys.path:
+        sys.path.remove(lib)
+    assert qi.ensure_qwen_path() is False
+    assert lib not in sys.path
+
+
+def test_install_status_flags_a_foreign_python(addon_env):
+    _write_lock(addon_env, "9.9")
+    st = qi.install_status()
+    assert st["supported"] is False
+    assert "pip install" in st["reason"]
+    assert f"{sys.version_info[0]}.{sys.version_info[1]}" in st["reason"]
+
+
+def test_install_refuses_a_foreign_python(addon_env):
+    _write_lock(addon_env, "9.9")
+    with pytest.raises(qi.QwenInstallError, match="targets Python"):
+        qi.install_qwen()
+    assert qi.install_status()["installed"] is False
+
+
+def test_ssl_context_uses_certifi(monkeypatch):
+    # The frozen app (macOS/Windows) has no system CA store the bundled
+    # OpenSSL can find — downloads verify against certifi's bundle when it
+    # is importable (v0.4.2).
+    import ssl as ssl_mod
+    seen: dict = {}
+    monkeypatch.setattr(ssl_mod, "create_default_context",
+                        lambda **kw: seen.update(kw) or "ctx")
+    certifi = types.ModuleType("certifi")
+    certifi.where = lambda: "/fake/cacert.pem"
+    monkeypatch.setitem(sys.modules, "certifi", certifi)
+    monkeypatch.setattr(qi, "_SSL_CTX", None)
+    assert qi._ssl_context() == "ctx"
+    assert seen == {"cafile": "/fake/cacert.pem"}
+
+
+def test_ssl_context_without_certifi_is_the_system_default(monkeypatch):
+    import ssl as ssl_mod
+    seen: dict = {}
+    monkeypatch.setattr(ssl_mod, "create_default_context",
+                        lambda **kw: seen.update(kw) or "ctx")
+    monkeypatch.setitem(sys.modules, "certifi", None)  # import -> ImportError
+    monkeypatch.setattr(qi, "_SSL_CTX", None)
+    assert qi._ssl_context() == "ctx"
+    assert seen == {}
 
 
 # --------------------------------------------------------------------------- #

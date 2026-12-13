@@ -26,145 +26,35 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.4.1` — the initial build plan (M0–M6) is complete,
-with M7 + M8 and the Qwen3-TTS in-app add-on on top**
-(shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
-**`v0.2.2`** hardens the **desktop install in general** — how the native window
-behaves when it can't open, on every OS. Every milestone in
-[`BUILD_PLAN.md`](BUILD_PLAN.md) is done and listenable. **`v0.2.0`** shipped the
-two features that finish the plan — **M5**, the high-contrast, low-vision-first
-**UI revamp**, and **M6**, the cross-platform **native desktop binaries** — a
-single, self-contained, **offline** installer per OS that opens the viewer in its
-**own native window** while keeping the web app. **`v0.2.1`** hardened the macOS
-install: the `.dmg`'s `.app` is now **ad-hoc code-signed** in CI, so a first launch
-offers the no-terminal **System Settings → "Open Anyway"** path instead of the
-terminal-only *"is damaged"* case. **`v0.2.2`** makes that window fail *safely* on
-every platform: when a native window can't open, the app now opens the UI in the
-browser **and hands the running server to a *visible* terminal** (so you can watch
-it and stop it with Ctrl-C) instead of the old silent, unstoppable `thread.join()`
-hang; it fixes the **Windows post-install crash** (a console-less launch has no
-`stdout`/`stderr`, which crashed uvicorn's logging before the window could open — a
-log file now stands in); it **restores the Linux AppImage**, which had been
-silently dropping out of releases; and it makes the **Linux `.deb` declare its
-Qt/Chromium runtime deps** (`libEGL`, `libnss3`, …, resolved per build-distro so it
-installs on both Ubuntu 22.04 and 24.04), so the window opens on a stock machine
-instead of *"No Qt bindings could be found"*. **`v0.2.3`** closes the three gaps that
-left `v0.2.2`'s fixes only half-landed: the **Linux AppImage** now actually builds (a
-working-directory bug had it silently drop out of even `v0.2.2`'s release, despite being
-"restored"); the **Linux `.deb`** now declares the *complete* Qt/Chromium runtime
-(derived from the bundled binaries at build time — ~120 libs incl. `libepoxy0`,
-`libxcb-*`, `libgtk-3-0`, the ones behind *"No Qt bindings"*); and a **menu-launched**
-window failure now writes its diagnostics and the browser/terminal handoff to a per-user
-**log file** (on a Linux menu launch `stdout` is `/dev/null`, not `None`, so `v0.2.2`'s
-fix was invisible there — the "no fallback I can see" report). **`v0.2.4`** repairs the
-Linux artifacts `v0.2.3` shipped: GitHub's `ubuntu-latest` runner silently rolled
-`24.04 → 26.04` (glibc `2.39 → 2.43`) between releases, so every artifact CI cut since was
-built on a glibc-`2.43` host and broke on a Pop!_OS **24.04** install target — the window
-wouldn't open (the bundled `libglib` needs a `GLIBC_2.43` the `2.39` target lacks, so
-*"No Qt bindings"*) and the `.deb` wouldn't install (its `Depends` named `libglycin-2-0`, a
-`26.04`-only package, so *"no installation candidate"*). It now **pins the build host to
-`ubuntu-24.04`** (matching the `2.39` target) and adds **two guards** so a future runner roll
-fails the build loudly instead of shipping broken artifacts: a **glibc canary**
-(`diagnose_build.py` fails if any bundled lib needs `GLIBC > 2.39` — the *"window won't open"*
-guard) and a **frozen, installability-gated `.deb` `Depends`** (`make_deb.sh` reads a
-hand-verified package list and fails if any name is unresolvable on the build host — the
-*"won't install"* guard). **Every feature from `v0.1.0` still
-works** (voice-first reading, OCR, optional vision, live config); M5 + M6 are *new*
-capabilities layered on top, which is why the plan-completing release was the
-**minor** bump (`0.2.0`) and these are **patch** bumps on top of it. **`v0.2.5`** fixes
-the two install-time defects `v0.2.4`'s artifacts still had. On **Windows** the reader
-**zipped through the paper with no audible voice**: a frozen GUI-subsystem `.exe` (the
-`OV_CONSOLE=0` release build) does not flush its stdout through a pipe, so Piper's
-`--output-raw` handed the app **0 bytes per cue** — a 0-length WAV (`dur=Infinity`) the
-`<audio>` element ended instantly, advancing the cue without sound; the *synthesis* was
-fine (3.5 s of audio on the box), it was the *delivery* that broke. It now writes Piper's
-WAV to a **temp file** (`--output-dir`) and reads it back — the one path delivered on every
-OS — and a **model-free unit guard** plus a **`diagnose_tts.py`** probe (now run in CI on
-every OS) close the blind spot that let the bug ship: `smoke_tts.py` had tested the
-`--output-dir` path the *app* no longer used, so CI stayed green while Windows was broken.
-On **Linux** the `.deb` installed and opened the window but **never appeared in the
-application menu**: its `.desktop` had `GenericName:` (a colon) instead of `GenericName=`,
-which made the entry invalid, so `Gio.DesktopAppInfo` returned `NULL` and gnome-shell
-skipped it; the trailing `;` on `Categories`/`MimeType` is dropped and `postinst`/`postrm`
-refresh the desktop-entry + icon caches so the entry and icon register **on the very
-install that ships them**. **`v0.3.0`** hardens the **reading order and the section
-structure** — the two things that decide *what the narration hears and in what order*
-— a key-aspect change but **no feature is broken or removed**, so it is a **minor**
-bump on the `0.2.x` line rather than a major. **Reading order:** a **full-width element
-(a wide table or figure) no longer collapses a 2-column page to a single column** — it
-is now read as a **single spanning lane** (its rows in reading order) and the body
-around it keeps its **left-column-then-right-column** order, so the body below a wide
-table (e.g. Springer's *Table 7*) is no longer read with the two columns *interleaved*;
-the slow table detection runs **once** (the figure/table blocks and their bboxes come
-from a single pass) and a genuinely single-column paper is never dragged into false
-columns. **Sections:** the false **"abstract" / "references"** section breaks are gone —
-a table cell like *"Abstract of not all papers…"* or a body sentence like
-*"references citation contexts…"* no longer opens a section, because a landmark is
-recognized by its **heading shape** (the keyword must *open* the block — start, then a
-separator, then a Capital or the end, not a lowercase continuation) plus **position**
-(abstract in the front matter, references in the back matter) plus a **singleton** rule,
-so each paper gets its **one real Abstract and one real References** instead of a dozen
-echoes; the check is **font-cue-free**, so it holds on OCR'd scans. **Reporting:** a new
-*"Reporting a reading-order or section bug"* section (here and in the quickstart) — there
-is deliberately **no `--dump-order` flag** (the fix is heuristics-only), so a **`-vv`
-log** plus the issue tracker is how a regression is reported. **`v0.3.1`**
-continues hardening the **reading order and section detection** that `v0.3.0`
-started — the same *what the narration hears, and in what order* axis, **no
-feature broken or removed**, so it is a **patch** on the `0.3.x` line. Two
-templates still **collapsed their body into a single "abstract" section** — the
-**ACL 2-column** layout (where the section *number* sits on its own baseline
-beside the title, "1" next to "Introduction", the body below) and **SBC**
-(whose headings use a dot, "1. Introduction") — so the heading glued onto its
-body, the short-heading cap failed, and skip/rollback could only move *abstract
-→ acknowledgments → references*. **Reading order** now **un-glues a heading from
-its body**: a lone section number / label is **fused with the title on its own
-baseline** ("1" + "Introduction" → "1 Introduction") and the merge loop
-**flushes at a numbered heading** so it never glues onto the paragraph below
-(a wrapped heading's short lowercase continuation line stays with it; keyword
-openers like "Abstract." / "References" stay on the existing marker split).
-**Sections** gain a **generalized numbered regex** (a space *or* a dot after the
-number → both "1 Introduction" and "1. Introduction" open sections), a
-**two-tier prominence** floor (a *numbered* heading is accepted a hair above the
-body font, while an *un-numbered* one still needs the 1.12× jump, so body-font
-list items stay out), and three **label guards** — a heading label must contain
-a letter (a decorative "123" is not a heading), carry no URL (a "3
-http://dblp.org/…" footnote is not), and start with a number ≤ 30 (a "2024. …"
-reference year is not). A **region guard** keeps the back matter clean: after
-**References**, an *un-numbered* section must stand out by **size**, not merely
-bold, so a bold body-font reference-entry fragment no longer masquerades as a
-section (a genuine size-prominent appendix is still kept). The result: the ACL
-body now yields its **5 numbered sections** (was 1) and SBC its **5 dotted
-sections** (was 1), so `next_section` / `prev_section` / `prev_section_skip`
-navigate the body on both templates; **ACM, 1-column Springer, and IEEE are
-unchanged and green**. The only residuals are deferred and documented in
-`BUILD_PLAN.md` (M1.6b): 2-column Springer still exposes its numbered **list
-items** (structurally identical to its real nested subsections "2.4.1 / 2.4.2 /
-2.4.3" — a tight, validated follow-up), and IEEE's **roman-numeral** headings
-are out of scope.
+**OwnVoiceReader is at `v0.4.2` — the initial build plan (M0–M6) is complete,
+with M7 + M8 and the Qwen3-TTS in-app add-on on top.** Every milestone in
+[`BUILD_PLAN.md`](BUILD_PLAN.md) is done and listenable, and every feature
+from `v0.1.0` still works. The release-by-release history (v0.2.x native
+installers · v0.3.x reading-order hardening · v0.4.x the Qwen add-on and its
+fixes) lives in `BUILD_PLAN.md` and the
+[Releases](https://github.com/paulorvdc/OwnVoiceReader/releases) page.
 
-**`v0.4.0` — M7 + M8, and the Qwen3-TTS in-app add-on:** **M7** makes the
-vision explanations *full* (as many cues as a figure/table needs), adds the
-settings-bar **re-generate** button with its live status, and lets the
-settings **collapse anytime**. **M8** adds **Qwen3-TTS** — a second, heavier,
-natural-voice TTS engine with natural-language *style instructions* (the
-`[qwen]` extra; the reader-style presets are gone, Piper keeps its fixed
-default reading). **This release** then makes Qwen3-TTS available in the
-**packaged binary without bundling it**: the ~5 GB ML stack would blow past
-GitHub's 2 GiB per-asset release limit, so the app **downloads it once at
-runtime, for the machine it runs on** — an **"Install Qwen3-TTS…"** card on
-the landing (offered before a paper loads; **never shown again once
-installed**), a machine probe (NVIDIA GPU + a CUDA-13-capable driver → CUDA;
-else CPU; Apple Silicon → **MPS**), and checksum-verified wheels from
-committed lockfiles (`packaging/qwen-lockfiles/`). The voice **model** stays
-a separate first-use download. 356 tests pass; the installer was live-verified
-end-to-end on a CUDA box (107 wheels / 3.3 GB in 53 s; `torch` + `qwen_tts`
-imported from the extracted dir; `cuda:0` + bfloat16).
+**What the `v0.4.x` line adds** — **M7:** full figure/table explanations (as
+many cues as they need), the re-generate button with live status, and settings
+that collapse anytime. **M8:** **Qwen3-TTS** — a second, heavier, natural-voice
+TTS engine with natural-language *style instructions* (the `[qwen]` extra;
+Piper keeps its fixed default reading). **The add-on:** the packaged binary
+downloads the ~5 GB ML stack **at runtime, for the machine it runs on** — an
+**"Install Qwen3-TTS…"** card on the landing (offered before a paper loads;
+**never shown again once installed**), a machine probe (NVIDIA GPU + a
+CUDA-13-capable driver → CUDA; else CPU; Apple Silicon → **MPS**), and
+checksum-verified wheels from committed lockfiles. The voice **model** stays a
+separate first-use download. **`v0.4.2`** — the fixes your checks found, all
+verified by a CI-equivalent frozen repro (clean cp312 build + add-on + cold
+model cache → first cue synthesized to audio): HTTPS downloads verify against
+**`certifi`** (macOS/Windows have no system CA store for the bundled OpenSSL);
+the frozen build carries the add-on's **stdlib footprint** (a bare
+`pickletools` ImportError was skipping every cue) and the installer **preserves
+wheel exec bits** (triton's `ptxas` extracted without `+x`); an add-on built
+for another Python is **never prepended** into this environment; the spec
+**excludes the qwen stack** (a dev-machine build shipped 6.6 GB); and a failed
+stack import **surfaces its real cause** instead of "not installed".
 
-**`v0.4.1` — the landing fix for the add-on:** a fresh launch was purely REST
-(the WS only connected once a paper loaded), so the **"Install Qwen3-TTS…"**
-card never appeared on the landing screen — the landing now connects the
-transport at boot (with the reader-specific status side-effects
-landing-guarded), and the card gates from the `hello` frame.
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port

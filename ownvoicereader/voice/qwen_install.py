@@ -34,6 +34,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -270,12 +271,61 @@ def _flavor_for(target: str | None) -> str | None:
     return None
 
 
+# --- the Python-version guard (v0.4.2) -------------------------------------- #
+# The lockfiles are built for the *packaged binary's* Python (CI's 3.12). A
+# source run on another interpreter must neither install nor expose that
+# add-on: its C-extensions (numpy, torch, …) fail to import inside a foreign
+# Python — which is how a cp312 add-on dir prepended into a cp313 env broke
+# every `qwen_tts` import ("degrade, never abort" starts at the door).
+def _python_ok(want: str | None) -> bool:
+    """True when an add-on built for ``want`` ("3.12") runs on *this*
+    interpreter; a missing spec is permissive (an older marker)."""
+    if not want:
+        return True
+    have = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    return ".".join(str(want).split(".")[:2]) == have
+
+
+def _marker_python() -> str | None:
+    """The Python spec the installed add-on was built for (``None``: none)."""
+    try:
+        marker = json.loads(marker_path().read_text(encoding="utf-8"))
+        return (marker.get("lockfile") or {}).get("python")
+    except (OSError, ValueError):
+        return None
+
+
+_LOCKFILE_PY: dict[str, str | None] = {}
+
+
+def _lockfile_python(target: str) -> str | None:
+    """The Python spec a target's lockfile is built for (cached — the
+    lockfiles never change mid-session)."""
+    if target not in _LOCKFILE_PY:
+        try:
+            _LOCKFILE_PY[target] = load_lockfile(target).get("python")
+        except QwenInstallError:
+            _LOCKFILE_PY[target] = None
+    return _LOCKFILE_PY[target]
+
+
+def reset_lockfile_cache() -> None:
+    """Drop the cached lockfile specs (tests)."""
+    _LOCKFILE_PY.clear()
+
+
 # --------------------------------------------------------------------------- #
 # Status + sys.path
 # --------------------------------------------------------------------------- #
 def install_status() -> dict:
     """Cheap, UI-facing summary: is the add-on installed, is *this* machine
-    supported, what would be installed (target / flavor / dir / size)."""
+    supported, what would be installed (target / flavor / dir / size).
+
+    ``supported`` is False — with the reason in ``reason`` — when no add-on
+    build exists for this OS/arch **or** when the lockfile is built for a
+    different Python than the running interpreter (v0.4.2: the pip path is
+    the answer there, so the card disables itself with that hint).
+    """
     target = select_target()
     installed = marker_path().is_file() and lib_dir().is_dir()
     info = {
@@ -295,10 +345,18 @@ def install_status() -> dict:
             info["size_mb"] = marker.get("size_mb")
         except (OSError, ValueError):  # pragma: no cover - a corrupt marker
             pass
-    elif target is None:
+    if target is None:
+        info["supported"] = False
         p = machine_profile()
         info["reason"] = (f"no add-on build for {p['os']}/{p['arch']} — use: "
                           f"pip install 'ownvoicereader[qwen]'")
+    elif not _python_ok(_lockfile_python(target)):
+        info["supported"] = False
+        info["reason"] = (
+            f"the in-app add-on targets Python {_lockfile_python(target)} "
+            f"(the packaged binary); this environment runs "
+            f"{sys.version_info[0]}.{sys.version_info[1]} — use: "
+            f"pip install 'ownvoicereader[qwen]'")
     return info
 
 
@@ -308,9 +366,13 @@ def ensure_qwen_path() -> bool:
     Cheap + idempotent — called before every ``qwen_tts`` availability check,
     so a runtime install is seen immediately and a packaged app sees its
     add-on on every start with no restart dance. ``False`` when there is no
-    install (the dir is untouched).
+    install **or the install was built for another Python** (v0.4.2: a
+    foreign add-on must never shadow the environment's own stack — its
+    C-extensions cannot import inside it), leaving the dir untouched.
     """
     if not (marker_path().is_file() and lib_dir().is_dir()):
+        return False
+    if not _python_ok(_marker_python()):
         return False
     lib = str(lib_dir())
     if lib not in sys.path:
@@ -339,6 +401,29 @@ def _human(nbytes: int) -> str:
     return f"{nbytes / 1e9:.1f} GB" if nbytes >= 100e6 else f"{nbytes / 1e6:.0f} MB"
 
 
+_SSL_CTX = None
+
+
+def _ssl_context():
+    """An SSL context that verifies certificates inside a *frozen* app.
+
+    macOS / Windows have no system CA store the bundled OpenSSL can find, so
+    ``urllib``'s default context fails every HTTPS download there
+    ("certificate verify failed") — the base binary bundles ``certifi`` (via
+    the vision extra's httpx), whose PEM bundle is the portable answer. Where
+    certifi is absent (a bare dev run) the system defaults are fine — Linux
+    ships them.
+    """
+    global _SSL_CTX
+    if _SSL_CTX is None:
+        try:
+            import certifi
+            _SSL_CTX = ssl.create_default_context(cafile=certifi.where())
+        except Exception:  # noqa: BLE001 - no certifi -> the system defaults
+            _SSL_CTX = ssl.create_default_context()
+    return _SSL_CTX
+
+
 def _download(url: str, dest: Path, sha256: str | None,
               on_bytes=None) -> None:
     """Fetch one wheel to ``dest`` (one retry), verifying its sha256.
@@ -353,7 +438,8 @@ def _download(url: str, dest: Path, sha256: str | None,
                 url, headers={"User-Agent": QWEN_USER_AGENT})
             h = hashlib.sha256()
             got = 0
-            with urllib.request.urlopen(req, timeout=60) as resp, \
+            with urllib.request.urlopen(req, timeout=60,
+                                        context=_ssl_context()) as resp, \
                     open(dest, "wb") as fh:
                 while True:
                     chunk = resp.read(1024 * 1024)
@@ -377,13 +463,28 @@ def _download(url: str, dest: Path, sha256: str | None,
             dest.unlink(missing_ok=True)
             if attempt == 1:
                 time.sleep(1.0)
-    raise QwenInstallError(f"download failed for {dest.name}: {last_exc}")
+    raise QwenInstallError(
+        f"download failed for {dest.name}: "
+        f"{type(last_exc).__name__}: {last_exc}")
 
 
 def _extract(whl: Path, lib: Path) -> None:
     try:
         with zipfile.ZipFile(whl) as zf:
             zf.extractall(lib)
+            # The wheel zips carry the unix permission bits in their entries —
+            # `extractall` drops them. A helper binary extracted without +x
+            # (triton's ptxas is the real-world case) fails with
+            # PermissionError at runtime — restore the mode of every member
+            # that carries one (v0.4.2, found by a frozen repro on a GPU box;
+            # it only matters on Linux/macOS — Windows wheels carry no unix
+            # mode and need no +x).
+            for info in zf.infolist():
+                mode = info.external_attr >> 16
+                if mode:
+                    target = lib / info.filename
+                    if target.is_file():
+                        os.chmod(target, mode & 0o777)
     except (zipfile.BadZipFile, OSError) as exc:
         raise QwenInstallError(
             f"could not extract {whl.name}: {exc}") from exc
@@ -418,6 +519,13 @@ def _install_inner(progress) -> dict:
         raise QwenInstallError(status["reason"] or "this machine is not supported")
 
     lock = load_lockfile(target)
+    py = lock.get("python")
+    if py and not _python_ok(py):
+        raise QwenInstallError(
+            f"the in-app add-on targets Python {py} (the packaged binary); "
+            f"this environment runs "
+            f"{sys.version_info[0]}.{sys.version_info[1]} — use: "
+            f"pip install 'ownvoicereader[qwen]'")
     packages = lock["packages"]
     wheel_bytes = sum(int(p.get("size") or 0) for p in packages)
     need = wheel_bytes + int(wheel_bytes * _EXTRACT_RATIO) + _DISK_MARGIN_BYTES

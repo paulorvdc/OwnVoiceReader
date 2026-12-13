@@ -20,7 +20,9 @@ def _hermetic_qwen_addon(tmp_path, monkeypatch):
     """
     monkeypatch.setenv(_qi.QWEN_DIR_ENV, str(tmp_path / "qwen-addon"))
     _qi.reset_profile_cache()
+    _qi.reset_lockfile_cache()
     before = list(sys.path)
     yield
     sys.path[:] = before
     _qi.reset_profile_cache()
+    _qi.reset_lockfile_cache()

@@ -12,7 +12,7 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.4.1` — the initial build plan (M0–M6) is complete, with M7 + M8
+> **This is `v0.4.2` — the initial build plan (M0–M6) is complete, with M7 + M8
 > and the Qwen3-TTS in-app add-on on top** (shipped in
 > **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
 > **desktop install in general** — how the native window fails safely when it can't
@@ -109,6 +109,21 @@ and the callouts are already RTD-ready.
 > REST (the WS only connected once a paper loaded), so the **"Install
 > Qwen3-TTS…"** card never appeared on the landing screen — the landing now
 > connects the transport at boot, and the card gates from the `hello` frame.
+>
+> **`v0.4.2` — the frozen-app fixes your checks found** (all verified by a
+> CI-equivalent frozen repro — clean cp312 build + add-on + cold model cache →
+> first cue synthesized to audio): HTTPS downloads verify against **`certifi`**
+> (macOS/Windows have no system CA store for the bundled OpenSSL — every
+> download failed the certificate check there); the frozen build carries the
+> add-on's **stdlib footprint** (a bare `pickletools` ImportError was skipping
+> every cue) and the installer **preserves wheel exec bits** (triton's `ptxas`
+> extracted without `+x`); an add-on built for **another Python is never
+> prepended** into this environment (a cp312 add-on dir in a cp313 source run
+> broke every `qwen_tts` import — the card disables with the pip hint); the
+> spec **excludes the qwen stack** (a dev-machine build shipped 6.6 GB); and a
+> failed stack import **surfaces its real cause** instead of the misleading
+> "extra is not installed". If you installed the add-on under v0.4.0/v0.4.1,
+> remove + re-install it once — the v0.4.2 installs are correct.
 >
 > **Two ways to install — pick one:**
 >

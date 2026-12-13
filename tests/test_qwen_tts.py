@@ -414,6 +414,32 @@ def test_load_failure_without_kwargs_degrades(monkeypatch):
         eng._ensure_model()
 
 
+def test_load_failure_without_qwen_tts_says_not_installed(monkeypatch):
+    # v0.4.2: the ModuleNotFoundError *for qwen_tts itself* is the "extra not
+    # installed" case — anything else surfaces its real cause instead.
+    import ownvoicereader.voice.qwen_engine as qe
+    monkeypatch.setitem(sys.modules, "qwen_tts", None)  # import -> ImportError
+    eng = qe.QwenTtsEngine()
+    with pytest.raises(TtsUnavailable, match="not installed"):
+        eng._ensure_model()
+
+
+def test_load_failure_from_a_dependency_surfaces_its_cause(monkeypatch):
+    # A dependency import failing *inside* the stack must not be mislabeled
+    # as "not installed" — the real cause rides the notice (v0.4.2).
+    import ownvoicereader.voice.qwen_engine as qe
+    mod = types.ModuleType("qwen_tts")
+
+    def _boom(name):
+        raise ModuleNotFoundError("No module named 'librosa'", name="librosa")
+
+    mod.__getattr__ = _boom
+    monkeypatch.setitem(sys.modules, "qwen_tts", mod)
+    eng = qe.QwenTtsEngine()
+    with pytest.raises(TtsUnavailable, match="librosa"):
+        eng._ensure_model()
+
+
 # --------------------------------------------------------------------------- #
 # config — layering + persistence of the new fields
 # --------------------------------------------------------------------------- #

@@ -165,9 +165,16 @@ class QwenTtsEngine(TtsEngine):
                                 "retrying on CPU", kwargs, exc)
                     self._model_obj = Qwen3TTSModel.from_pretrained(self.model)
             except ImportError as exc:
+                if getattr(exc, "name", None) == "qwen_tts":
+                    raise TtsUnavailable(
+                        "the [qwen] extra is not installed: "
+                        "pip install 'ownvoicereader[qwen]'"
+                    ) from exc
+                # A dependency import failed *inside* the stack (a broken or
+                # mismatched install) — surface the real cause instead of
+                # mislabeling it as "not installed" (v0.4.2).
                 raise TtsUnavailable(
-                    "the [qwen] extra is not installed: "
-                    "pip install 'ownvoicereader[qwen]'"
+                    f"the Qwen3-TTS stack could not be imported: {exc}"
                 ) from exc
             except Exception as exc:  # a download/load failure must degrade
                 raise TtsUnavailable(f"could not load the Qwen3-TTS model: {exc}") from exc

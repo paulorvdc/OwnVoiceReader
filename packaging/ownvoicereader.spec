@@ -165,6 +165,22 @@ QWEN_LOCKFILES = os.path.join(REPO, "packaging", "qwen-lockfiles")
 if os.path.isdir(QWEN_LOCKFILES):
     APP_DATAS.append((QWEN_LOCKFILES, "qwen-lockfiles"))
 
+# v0.4.2: the add-on's stdlib footprint. PyInstaller bundles only the stdlib
+# modules the BASE app reaches — the add-on (downloaded at runtime) reaches
+# others (`pickletools` is the real-world case: a frozen app cannot import a
+# stdlib module that was never bundled, so every cue failed with a bare
+# ImportError). The list is the committed footprint of the full chain —
+# packaging/qwen_stdlib_imports.txt, traced end-to-end (import + load +
+# generate) in a clean cp312 env against the add-on; re-trace when the
+# stack's pins move. A missing file is a no-op (CI's clean env never had the
+# problem — this only guards dev-machine builds and the add-on's runtime).
+QWEN_STDLIB_FILE = os.path.join(REPO, "packaging", "qwen_stdlib_imports.txt")
+QWEN_STDLIB: list = []
+if os.path.isfile(QWEN_STDLIB_FILE):
+    with open(QWEN_STDLIB_FILE, encoding="utf-8") as _fsi:
+        QWEN_STDLIB = [ln.strip() for ln in _fsi
+                       if ln.strip() and not ln.startswith("#")]
+
 MAIN_ENTRY = os.path.join(SPECPATH, "ownvoicereader_entry.py")
 
 # --- icon --------------------------------------------------------------------
@@ -190,15 +206,27 @@ if not ICON or not os.path.isfile(ICON):
 # One Analysis, one EXE. The piper TTS subprocess is a *mode* of this binary (it
 # re-runs itself with the PIPER_SENTINEL), not a second Analysis — so there is no
 # sibling exe to place, and the .app holds exactly one executable.
+#
+# The Qwen3-TTS ML stack is EXCLUDED on purpose (v0.4.2): the binary must stay
+# lean — the stack (~5 GB unpacked) is the in-app add-on's job (it would blow
+# past GitHub's 2 GiB per-asset release limit inside the binary). PyInstaller
+# otherwise *bundles* it whenever the BUILD machine happens to have the [qwen]
+# extra installed (it follows the engine's lazy import) — a dev-machine build
+# would ship a 6.6 GB binary. CI's clean env never had the problem; the excludes
+# make every build correct.
+QWEN_STACK_EXCLUDES = [
+    "qwen_tts", "torch", "torchaudio", "transformers", "accelerate",
+    "librosa", "gradio", "numba", "llvmlite", "soundfile", "sox",
+]
 a = Analysis(
     [MAIN_ENTRY],
     pathex=[REPO],
     binaries=all_binaries,
     datas=all_datas + APP_DATAS,
-    hiddenimports=all_hidden + APP_MODULES + ["piper_tts", "piper_tts.__main__", "onnxruntime"],
+    hiddenimports=all_hidden + APP_MODULES + ["piper_tts", "piper_tts.__main__", "onnxruntime"] + QWEN_STDLIB,
     hookspath=[],
     runtime_hooks=[],
-    excludes=[],
+    excludes=QWEN_STACK_EXCLUDES,
     noarchive=False,
 )
 pyz = PYZ(a.pure)
