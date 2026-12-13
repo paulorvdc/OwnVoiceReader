@@ -12,6 +12,16 @@ from .qwen_engine import (
     qwen_tts_installed,
     speaker_labels,
 )
+from .qwen_install import (
+    QwenInstallError,
+    ensure_qwen_path,
+    install_qwen,
+    install_status,
+    machine_profile,
+    qwen_data_dir,
+    select_target,
+    uninstall_qwen,
+)
 from .tts_engine import (
     DEFAULT_VOICE,
     PIPER_SENTINEL,
@@ -33,6 +43,7 @@ __all__ = [
     "PIPER_SENTINEL",
     "QWEN_MODELS",
     "QWEN_SPEAKERS",
+    "QwenInstallError",
     "EspeakEngine",
     "NullPlayer",
     "PiperEngine",
@@ -44,9 +55,16 @@ __all__ = [
     "build_player",
     "build_tts_engine",
     "ensure_default_voice",
+    "ensure_qwen_path",
+    "install_qwen",
+    "install_status",
     "locate_piper_binary",
     "locate_voice_dir",
+    "machine_profile",
     "model_supports_instruct",
+    "qwen_data_dir",
     "qwen_tts_installed",
+    "select_target",
     "speaker_labels",
+    "uninstall_qwen",
 ]

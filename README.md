@@ -26,7 +26,8 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.3.1` — the initial build plan (M0–M6) is complete**
+**OwnVoiceReader is at `v0.4.0` — the initial build plan (M0–M6) is complete,
+with M7 + M8 and the Qwen3-TTS in-app add-on on top**
 (shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
 **`v0.2.2`** hardens the **desktop install in general** — how the native window
 behaves when it can't open, on every OS. Every milestone in
@@ -140,6 +141,24 @@ unchanged and green**. The only residuals are deferred and documented in
 items** (structurally identical to its real nested subsections "2.4.1 / 2.4.2 /
 2.4.3" — a tight, validated follow-up), and IEEE's **roman-numeral** headings
 are out of scope.
+
+**`v0.4.0` — M7 + M8, and the Qwen3-TTS in-app add-on:** **M7** makes the
+vision explanations *full* (as many cues as a figure/table needs), adds the
+settings-bar **re-generate** button with its live status, and lets the
+settings **collapse anytime**. **M8** adds **Qwen3-TTS** — a second, heavier,
+natural-voice TTS engine with natural-language *style instructions* (the
+`[qwen]` extra; the reader-style presets are gone, Piper keeps its fixed
+default reading). **This release** then makes Qwen3-TTS available in the
+**packaged binary without bundling it**: the ~5 GB ML stack would blow past
+GitHub's 2 GiB per-asset release limit, so the app **downloads it once at
+runtime, for the machine it runs on** — an **"Install Qwen3-TTS…"** card on
+the landing (offered before a paper loads; **never shown again once
+installed**), a machine probe (NVIDIA GPU + a CUDA-13-capable driver → CUDA;
+else CPU; Apple Silicon → **MPS**), and checksum-verified wheels from
+committed lockfiles (`packaging/qwen-lockfiles/`). The voice **model** stays
+a separate first-use download. 356 tests pass; the installer was live-verified
+end-to-end on a CUDA box (107 wheels / 3.3 GB in 53 s; `torch` + `qwen_tts`
+imported from the extracted dir; `cuda:0` + bfloat16).
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port
@@ -250,6 +269,20 @@ launch, mark it executable with `chmod +x OwnVoiceReader-x86_64.AppImage` or run
 with `APPIMAGE_EXTRACT_AND_RUN=1`. The **`.deb` filename carries the release version**
 (read once from `pyproject.toml`, never hardcoded); the `.AppImage` / `.dmg` / `.exe`
 names carry no version.
+
+> ### 🎙 Qwen3-TTS — the in-app add-on (v0.4.0)
+>
+> The heavier **Qwen3-TTS** voice engine is *not* bundled in the binary — its ML
+> stack (~5 GB unpacked) would blow past GitHub's **2 GiB per-release-asset
+> limit**. Instead it is **downloaded from inside the app**: before a paper
+> loads, the landing screen offers **"Install Qwen3-TTS…"**, which detects
+> *your* machine and fetches the right stack once — the **CUDA** build when an
+> NVIDIA GPU with a CUDA-13-capable driver (≥ 580.65, Turing+) is present, the
+> **CPU** build otherwise (Apple Silicon: **MPS**). Once installed, the option
+> **never shows again**, and **Qwen3-TTS** appears in the settings' **TTS
+> engine** dropdown; the voice *model* (~4.5 GB) stays a separate first-use
+> download. On a pip install, use `pip install 'ownvoicereader[qwen]'`
+> instead — see [quickstart §5.3](docs/quickstart.md#53-qwen--qwen3-tts-natural-voices--style-instructions-m8).
 
 > ### ⚠️ macOS is Apple Silicon (arm64) only
 >

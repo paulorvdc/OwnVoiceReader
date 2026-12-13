@@ -295,12 +295,20 @@ def test_set_model_switches_and_reloads(fake_qwen):
 
 
 # --------------------------------------------------------------------------- #
-# load kwargs — CUDA first, flash-attn prioritized, CPU fallback
+# load kwargs — CUDA first, flash-attn prioritized, MPS on Apple Silicon,
+# CPU fallback (+ the device-load CPU retry, v0.4.0)
 # --------------------------------------------------------------------------- #
 def _fake_torch(cuda: bool):
     torch = types.ModuleType("torch")
     torch.cuda = types.SimpleNamespace(is_available=lambda: cuda)
     torch.bfloat16 = "bf16"
+    return torch
+
+
+def _fake_torch_mps(cuda: bool, mps: bool):
+    torch = _fake_torch(cuda)
+    torch.backends = types.SimpleNamespace(
+        mps=types.SimpleNamespace(is_available=lambda: mps))
     return torch
 
 
@@ -335,6 +343,75 @@ def test_load_kwargs_no_torch(monkeypatch):
     import ownvoicereader.voice.qwen_engine as qe
     monkeypatch.setitem(sys.modules, "torch", None)   # import torch -> ImportError
     assert qe._load_kwargs() == {}
+
+
+def test_load_kwargs_mps_on_apple_silicon(monkeypatch):
+    # v0.4.0: macOS has no CUDA — the GPU path there is MPS (the arm64 torch
+    # build carries it; the macOS binary is Apple-Silicon-only). The dtype
+    # stays at the model default; a load that fails on MPS degrades to the
+    # plain CPU retry in _ensure_model.
+    import ownvoicereader.voice.qwen_engine as qe
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch_mps(False, True))
+    assert qe._load_kwargs() == {"device_map": "mps"}
+
+
+def test_load_kwargs_cuda_wins_over_mps(monkeypatch):
+    import ownvoicereader.voice.qwen_engine as qe
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch_mps(True, True))
+    monkeypatch.setitem(sys.modules, "flash_attn",
+                        types.ModuleType("flash_attn"))
+    kw = qe._load_kwargs()
+    assert kw["device_map"] == "cuda:0"
+    assert kw["attn_implementation"] == "flash_attention_2"
+
+
+def test_load_kwargs_mps_unavailable_is_cpu(monkeypatch):
+    import ownvoicereader.voice.qwen_engine as qe
+    monkeypatch.setitem(sys.modules, "torch", _fake_torch_mps(False, False))
+    assert qe._load_kwargs() == {}
+
+
+def test_load_failure_with_device_kwargs_retries_on_cpu(monkeypatch):
+    # v0.4.0: a device-specific load failure (an MPS op gap, a driver quirk)
+    # degrades to the plain CPU load — "degrade, never abort"; the retry
+    # carries no device kwargs.
+    import ownvoicereader.voice.qwen_engine as qe
+
+    calls: list = []
+
+    class Flaky:
+        @classmethod
+        def from_pretrained(cls, model_id, **kwargs):
+            calls.append(kwargs)
+            if kwargs:
+                raise RuntimeError("mps op gap")
+            return cls()
+
+    mod = types.ModuleType("qwen_tts")
+    mod.Qwen3TTSModel = Flaky
+    monkeypatch.setitem(sys.modules, "qwen_tts", mod)
+    monkeypatch.setattr(qe, "_load_kwargs", lambda: {"device_map": "mps"})
+    eng = qe.QwenTtsEngine()
+    eng._ensure_model()
+    assert eng.model_ready is True
+    assert calls == [{"device_map": "mps"}, {}]
+
+
+def test_load_failure_without_kwargs_degrades(monkeypatch):
+    import ownvoicereader.voice.qwen_engine as qe
+
+    class Always:
+        @classmethod
+        def from_pretrained(cls, model_id, **kwargs):
+            raise RuntimeError("boom")
+
+    mod = types.ModuleType("qwen_tts")
+    mod.Qwen3TTSModel = Always
+    monkeypatch.setitem(sys.modules, "qwen_tts", mod)
+    monkeypatch.setattr(qe, "_load_kwargs", lambda: {})
+    eng = qe.QwenTtsEngine()
+    with pytest.raises(TtsUnavailable):
+        eng._ensure_model()
 
 
 # --------------------------------------------------------------------------- #

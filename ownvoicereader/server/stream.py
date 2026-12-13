@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -128,7 +129,7 @@ def build_stream_router(state) -> APIRouter:
             async def _send() -> None:
                 try:
                     await websocket.send_json({"type": "vision_explain", **st})
-                except Exception:  # the socket may already be gone
+                except Exception:  # the socket may already be gone  # noqa: BLE001, S110
                     pass
             try:
                 asyncio.run_coroutine_threadsafe(_send(), loop)
@@ -287,6 +288,112 @@ def build_stream_router(state) -> APIRouter:
                         apply_qwen_settings(state, model=v or None)
                     st = orch.status()
                     await websocket.send_json({"type": "state", **st})
+                elif cmd == "install_qwen":
+                    # v0.4.0: the in-app Qwen3-TTS add-on install. The ML stack is
+                    # far too heavy to bundle in the release binary (it would
+                    # blow past GitHub's 2 GiB per-asset release limit), so the
+                    # app downloads it once, for THIS machine — an NVIDIA GPU
+                    # with a CUDA-13-capable driver gets the CUDA build,
+                    # everything else CPU (Apple Silicon: MPS). It runs on a
+                    # worker thread; progress rides `qwen_install` frames and
+                    # the finish carries a fresh `voice` payload so the viewer
+                    # re-gates itself: the install option (shown only before a
+                    # paper loads, only while Qwen is NOT installed) never
+                    # shows again once the stack is in.
+                    from ..voice import qwen_install as qi
+
+                    if getattr(state, "_qwen_installing", False):
+                        await websocket.send_json({
+                            "type": "qwen_install",
+                            "state": "running",
+                            "message": "an install is already running",
+                        })
+                    else:
+                        state._qwen_installing = True
+
+                        def _push(event: dict) -> None:
+                            """Marshal an installer progress event onto the
+                            loop (the install runs on a worker thread — the
+                            same pattern as the M7 vision precompute)."""
+                            async def _send() -> None:
+                                try:
+                                    await websocket.send_json(
+                                        {"type": "qwen_install",
+                                         "state": "running", **event})
+                                except Exception:  # the socket may be gone  # noqa: BLE001, S110
+                                    pass
+                            try:
+                                asyncio.run_coroutine_threadsafe(_send(), loop)
+                            except RuntimeError:  # the loop is closing
+                                pass
+
+                        def _run() -> None:
+                            try:
+                                qi.install_qwen(progress=_push)
+                                result = {"state": "done",
+                                          "message": "Qwen3-TTS installed"}
+                            except qi.QwenInstallError as exc:
+                                result = {"state": "error", "message": str(exc)}
+                            except Exception as exc:  # pragma: no cover  # noqa: BLE001
+                                result = {"state": "error",
+                                          "message": f"install failed: {exc}"}
+                            finally:
+                                state._qwen_installing = False
+                            final = {"type": "qwen_install", **result}
+                            if result["state"] == "done":
+                                try:
+                                    final["voice"] = _voice_info(state)
+                                except Exception:  # pragma: no cover  # noqa: BLE001, S110
+                                    pass
+                            async def _send_final() -> None:
+                                try:
+                                    await websocket.send_json(final)
+                                except Exception:  # the socket may be gone  # noqa: BLE001, S110
+                                    pass
+                            try:
+                                asyncio.run_coroutine_threadsafe(
+                                    _send_final(), loop)
+                            except RuntimeError:  # the loop is closing
+                                pass
+
+                        threading.Thread(
+                            target=_run, name="qwen-install", daemon=True
+                        ).start()
+                        await websocket.send_json({
+                            "type": "qwen_install",
+                            "state": "running",
+                            "message": "starting the Qwen3-TTS install…",
+                        })
+                elif cmd == "uninstall_qwen":
+                    # v0.4.0: remove the add-on (the dir + its sys.path entry). The
+                    # engine preference is left alone — the next engine build
+                    # falls back to Piper with a warning ("degrade, never
+                    # abort"); a *live* Qwen engine is rebuilt now so the next
+                    # cue never hits the removed stack. The model-weight cache
+                    # (HF) stays — it is not part of the add-on.
+                    from ..voice import qwen_install as qi
+
+                    try:
+                        info = qi.uninstall_qwen()
+                        engine = getattr(state, "tts", None)
+                        if engine is not None and \
+                                getattr(engine, "name", None) == "qwen3-tts":
+                            state.tts = None
+                            state._tts_tried = False
+                            orch.tts = get_tts_engine(state)
+                        await websocket.send_json({
+                            "type": "qwen_install",
+                            "state": "done",
+                            "message": "Qwen3-TTS add-on removed",
+                            "removed": info.get("removed"),
+                            "voice": _voice_info(state),
+                        })
+                    except qi.QwenInstallError as exc:
+                        await websocket.send_json({
+                            "type": "qwen_install",
+                            "state": "error",
+                            "message": str(exc),
+                        })
                 elif cmd == "set_model":
                     # M4: switch the vision/LLM model live. `orch.set_model`
                     # updates the *shared* client + config, so the choice applies to

@@ -66,6 +66,15 @@
     qwenInstruct: $("qwen-instruct"),
     qwenInstructApply: $("qwen-instruct-apply"),
     qwenInstructCurrent: $("qwen-instruct-current"),
+    // v0.4.0: the landing's Qwen3-TTS add-on install card (shown only before a
+    // paper loads, only while Qwen is NOT installed) + the settings add-on
+    // line (where the stack lives + the remove link).
+    qwenInstallCard: $("qwen-install-card"),
+    qwenInstallBtn: $("qwen-install-btn"),
+    qwenInstallStatus: $("qwen-install-status"),
+    qwenInstallHint: $("qwen-install-hint"),
+    qwenAddonDir: $("qwen-addon-dir"),
+    qwenUninstallLink: $("qwen-uninstall-link"),
     voiceGroup: $("voice-group"),
     // M5 C5: the settings side bar + its header toggles (☰ settings overlay + the
     // single 📄/📖 panel cycler that swaps PDF ↔ 'now reading' on narrow windows) +
@@ -330,6 +339,9 @@
       this.qwenSpeaker = null;
       this.qwenInstruct = null;
       this._qwenModels = [];
+      // v0.4.0: a Qwen3-TTS add-on install is in flight (the landing card disables
+      // while it runs; the `qwen_install` frames re-gate it).
+      this._qwenInstalling = false;
       this.onStatus = null;
       this.reconnectAttempts = 0;
       this._reconnectGaveUp = false;
@@ -405,6 +417,10 @@
           // pushed again when the background run finishes (no reload needed).
           this.onVisionExplain(msg);
           break;
+        case "qwen_install":
+          // v0.4.0: the Qwen3-TTS add-on install progress / result.
+          this.onQwenInstall(msg);
+          break;
         case "notice":
           this.addTranscript(msg.text, "notice");
           setStatus(msg.text, "ok");
@@ -432,6 +448,8 @@
       this.qwenInstruct = st.qwen_instruct;
       this.updateVoiceUI();
       this.updateEngineUI();
+      // v0.4.0: the landing's install card — shown only while Qwen is NOT installed.
+      this.updateQwenInstallUI();
       this.updateModelUI();
       this.updateVisionUI();
       // M7: the re-generate button's status rides on the hello `state` frame
@@ -596,11 +614,19 @@
         el.localOnlyChk.checked = s.local_only;
       }
       // M8: an engine / Qwen-settings reply carries the new value back so the
-      // engine group resyncs (and another tab's choice is reflected).
+      // engine group resyncs (and another tab's choice is reflected). v0.4.0: only
+      // mirror an engine the picker actually offers — a saved qwen3-tts
+      // preference with the add-on removed already fell back to Piper
+      // server-side, and its option is gone from the picker.
       if (s.tts_engine != null && s.tts_engine !== this.ttsEngine) {
-        this.ttsEngine = s.tts_engine;
-        if (el.engineSelect) el.engineSelect.value = this.ttsEngine;
-        this._syncEngineUI();
+        const opt = el.engineSelect
+          ? el.engineSelect.querySelector('option[value="' + s.tts_engine + '"]')
+          : null;
+        if (opt) {
+          this.ttsEngine = s.tts_engine;
+          el.engineSelect.value = this.ttsEngine;
+          this._syncEngineUI();
+        }
       }
       if (s.qwen_model != null && el.qwenModelSelect
           && el.qwenModelSelect.value !== s.qwen_model) {
@@ -807,13 +833,26 @@
         el.engineSelect.disabled = true;
         return;
       }
-      // The ⚠ option is disabled (with an install hint) when the extra is absent.
-      const qwenOpt = el.engineSelect.querySelector('option[value="qwen3-tts"]');
-      if (qwenOpt) {
-        qwenOpt.disabled = !q.installed;
-        qwenOpt.title = q.installed
-          ? "Heavier: a one-time multi-GB model download on first use; slower on CPU."
-          : "Not installed — pip install 'ownvoicereader[qwen]'";
+      // v0.4.0: the Qwen option exists only while the stack is installed — when
+      // it is not, the option is *removed* from the picker (never greyed);
+      // the landing card offers the install instead. Once installed it stays
+      // for good ("never show the button again").
+      let qwenOpt = el.engineSelect.querySelector('option[value="qwen3-tts"]');
+      if (q.installed) {
+        if (!qwenOpt) {
+          qwenOpt = document.createElement("option");
+          qwenOpt.value = "qwen3-tts";
+          qwenOpt.textContent =
+            "Qwen3-TTS ⚠ heavier — one-time download, slower on CPU";
+          el.engineSelect.appendChild(qwenOpt);
+        }
+        qwenOpt.disabled = false;
+        qwenOpt.title = "Heavier: a one-time multi-GB model download on first use; slower on CPU.";
+      } else if (qwenOpt) {
+        qwenOpt.remove();
+        // A saved qwen3-tts preference with the stack gone: the server already
+        // fell back to Piper — mirror that in the picker.
+        if (this.ttsEngine === "qwen3-tts") this.ttsEngine = "piper";
       }
       el.engineSelect.disabled = false;
       if (this.ttsEngine) el.engineSelect.value = this.ttsEngine;
@@ -866,6 +905,24 @@
           this._renderInstructCurrent();   // optimistic: show it at once
         };
       }
+      // v0.4.0: the add-on line — where the stack lives + the remove link. The
+      // install itself lives on the landing card and never shows again once
+      // Qwen is installed.
+      if (el.qwenAddonDir) {
+        el.qwenAddonDir.textContent = (q.install && q.install.dir) || "";
+      }
+      if (el.qwenUninstallLink) {
+        el.qwenUninstallLink.onclick = (ev) => {
+          ev.preventDefault();
+          if (!window.confirm(
+                "Remove the Qwen3-TTS add-on?\n\n" +
+                "The engine falls back to Piper; the downloaded voice-model " +
+                "cache stays.")) {
+            return;
+          }
+          this.send({ cmd: "uninstall_qwen" });
+        };
+      }
       this._renderInstructCurrent();
       this._syncEngineUI();
     }
@@ -895,6 +952,72 @@
       if (!el.qwenInstructCurrent) return;
       el.qwenInstructCurrent.textContent = this.qwenInstruct
         ? "Current: " + this.qwenInstruct : "";
+    }
+
+    // v0.4.0: the Qwen3-TTS add-on install card (landing). Shown only while Qwen
+    // is NOT installed — the moment the install finishes it is hidden for
+    // good and the engine option appears in the settings instead. The machine
+    // is probed server-side (CUDA when an NVIDIA GPU + a CUDA-13-capable
+    // driver are present, else CPU; Apple Silicon: MPS); an unsupported
+    // machine gets the pip hint instead of the button.
+    updateQwenInstallUI() {
+      if (!el.qwenInstallCard) return;
+      const q = (this.voice && this.voice.qwen) || {};
+      const inst = q.install || {};
+      if (q.installed) {
+        el.qwenInstallCard.classList.add("hidden");   // never show again
+        return;
+      }
+      el.qwenInstallCard.classList.remove("hidden");
+      if (el.qwenInstallBtn) {
+        el.qwenInstallBtn.disabled =
+          this._qwenInstalling || inst.supported === false;
+        el.qwenInstallBtn.textContent =
+          this._qwenInstalling ? "Installing…" : "Install Qwen3-TTS…";
+        el.qwenInstallBtn.onclick = () => {
+          this._qwenInstalling = true;
+          this._setQwenInstallStatus("starting…");
+          this.send({ cmd: "install_qwen" });
+          this.updateQwenInstallUI();
+        };
+      }
+      if (el.qwenInstallHint) {
+        el.qwenInstallHint.textContent = inst.supported === false
+          ? (inst.reason ||
+             "This machine is not supported — use: pip install 'ownvoicereader[qwen]'")
+          : "";
+      }
+    }
+
+    _setQwenInstallStatus(text, isErr) {
+      if (!el.qwenInstallStatus) return;
+      el.qwenInstallStatus.textContent = text || "";
+      el.qwenInstallStatus.classList.toggle("err", !!isErr);
+    }
+
+    // v0.4.0: an install progress / result frame. `running` carries the phase +
+    // message (throttled server-side); `done` may carry a fresh `voice`
+    // payload — re-gate everything (the install card hides for good, the
+    // engine option appears); `error` keeps the card with the message.
+    onQwenInstall(msg) {
+      if (msg.state === "running") {
+        this._qwenInstalling = true;
+        const pct = msg.percent != null
+          ? " · " + Math.round(msg.percent) + "%" : "";
+        this._setQwenInstallStatus(((msg.message || "") + pct).trim());
+        this.updateQwenInstallUI();
+        return;
+      }
+      this._qwenInstalling = false;
+      if (msg.voice) this.voice = msg.voice;
+      if (msg.state === "done") {
+        this._setQwenInstallStatus("");
+        this.updateQwenInstallUI();
+        this.updateEngineUI();
+      } else {
+        this._setQwenInstallStatus(msg.message || "install failed", true);
+        this.updateQwenInstallUI();
+      }
     }
 
     // A read-only status badge for the vision LLM (M2.5): green + the model in

@@ -142,6 +142,10 @@ APP_MODULES = [
     "ownvoicereader.voice", "ownvoicereader.server",
     "ownvoicereader.server.app", "ownvoicereader.server.api",
     "ownvoicereader.server.window",
+    # M8/v0.4.0: the Qwen3-TTS engine + its in-app add-on installer (the installer
+    # is pure stdlib — it runs in the lean base app and downloads the heavy
+    # stack at runtime; see qwen_install.py).
+    "ownvoicereader.voice.qwen_engine", "ownvoicereader.voice.qwen_install",
 ]
 
 # App data: the viewer (served from _MEIPASS/viewer) + the bundled voice (copied to
@@ -151,6 +155,15 @@ APP_DATAS = [
     (VIEWER, "viewer"),
     (VOICE, "voice/models"),
 ]
+
+# v0.4.0: the Qwen3-TTS add-on lockfiles — the in-app installer downloads the ML
+# stack from these manifests at runtime (the stack itself is far too heavy to
+# bundle: unpacked it is ~5 GB, which would blow past GitHub's 2 GiB per-asset
+# release limit). The frozen resolver in voice/qwen_install.py reads
+# _MEIPASS/qwen-lockfiles; a dev run reads packaging/qwen-lockfiles directly.
+QWEN_LOCKFILES = os.path.join(REPO, "packaging", "qwen-lockfiles")
+if os.path.isdir(QWEN_LOCKFILES):
+    APP_DATAS.append((QWEN_LOCKFILES, "qwen-lockfiles"))
 
 MAIN_ENTRY = os.path.join(SPECPATH, "ownvoicereader_entry.py")
 

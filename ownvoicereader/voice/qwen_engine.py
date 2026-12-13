@@ -73,7 +73,19 @@ QWEN_DOCS_URL = "https://github.com/QwenLM/Qwen3-TTS"
 
 
 def qwen_tts_installed() -> bool:
-    """True when the ``qwen-tts`` extra is importable — cheap (no import)."""
+    """True when the ``qwen-tts`` library is importable — cheap (no import).
+
+    v0.4.0: first puts the in-app add-on's dir on ``sys.path`` (a no-op unless the
+    add-on is installed), so a packaged app that downloaded the stack at
+    runtime sees it immediately — and sees it again on every start, with no
+    restart dance.
+    """
+    try:
+        from .qwen_install import ensure_qwen_path
+
+        ensure_qwen_path()
+    except Exception:  # pragma: no cover - discovery must never break  # noqa: BLE001, S110
+        pass
     try:
         return importlib.util.find_spec("qwen_tts") is not None
     except (ImportError, ValueError):  # a broken/partial install
@@ -139,8 +151,19 @@ class QwenTtsEngine(TtsEngine):
                 from qwen_tts import Qwen3TTSModel
                 log.info("loading Qwen3-TTS model %s (first use downloads "
                          "the weights — this happens once)…", self.model)
-                self._model_obj = Qwen3TTSModel.from_pretrained(
-                    self.model, **_load_kwargs())
+                kwargs = _load_kwargs()
+                try:
+                    self._model_obj = Qwen3TTSModel.from_pretrained(
+                        self.model, **kwargs)
+                except Exception as exc:
+                    if not kwargs:
+                        raise
+                    # A device-specific load failure (an MPS op gap on Apple
+                    # Silicon, a driver quirk) degrades to the plain CPU load —
+                    # "degrade, never abort".
+                    log.warning("Qwen3-TTS: load with %s failed (%s) — "
+                                "retrying on CPU", kwargs, exc)
+                    self._model_obj = Qwen3TTSModel.from_pretrained(self.model)
             except ImportError as exc:
                 raise TtsUnavailable(
                     "the [qwen] extra is not installed: "
@@ -164,7 +187,7 @@ class QwenTtsEngine(TtsEngine):
         def _run() -> None:
             try:
                 self._ensure_model()
-            except Exception as exc:  # e.g. no network — retry on first use
+            except Exception as exc:  # e.g. no network — retry on first use  # noqa: BLE001
                 log.warning("Qwen3-TTS prefetch failed (%s); will retry on "
                             "first use", exc)
 
@@ -217,6 +240,11 @@ def _load_kwargs() -> dict:
       is passed when the ``flash-attn`` library is importable (it lowers GPU
       memory use; the Qwen3-TTS README recommends it). Without it the library
       falls back to its manual PyTorch attention path;
+    * **MPS on Apple Silicon** (v0.4.0) — the macOS build is arm64-only, so its
+      GPU path is MPS (the macOS torch wheel carries it; there is no CUDA on
+      macOS). The weights are bf16 — the dtype is left at the model default,
+      and :meth:`QwenTtsEngine._ensure_model` retries on CPU if an MPS load
+      fails, so an op gap degrades instead of breaking;
     * **CPU fallback** — no GPU (or torch absent) means the plain library
       default (CPU), so a CPU-only machine still runs, just slower.
     """
@@ -230,7 +258,10 @@ def _load_kwargs() -> dict:
             except ImportError:
                 pass
             return kwargs
-    except Exception:  # noqa: BLE001 - torch absent/odd -> the library default
+        mps = getattr(torch.backends, "mps", None)
+        if mps is not None and mps.is_available():
+            return {"device_map": "mps"}
+    except Exception:  # noqa: BLE001, S110
         pass
     return {}
 

@@ -119,6 +119,16 @@
     .drop-title { font-size: 20px; margin: 0 0 6px; }
     .drop-sub { color: var(--fg-dim); margin: 0 0 16px; }
     .drop-hint { color: var(--fg-dim); margin: 16px 0 0; font-size: 12px; }
+    /* v0.4.0: the Qwen3-TTS add-on install card (landing — offered before a paper
+       loads; the ML stack is far too heavy to bundle in the release binary,
+       so the app downloads it once, for this machine) */
+    .qwen-install { width: min(560px, 90vw); border: 1px solid var(--border);
+                    border-radius: 14px; padding: 18px 22px; background: var(--bg-card); }
+    .qwen-install .qi-title { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+    .qwen-install .qi-sub { color: var(--fg-dim); font-size: 13px; line-height: 1.5; margin: 0 0 12px; }
+    .qwen-install .qi-status { color: var(--fg-dim); font-size: 13px; margin: 10px 0 0; min-height: 1em; }
+    .qwen-install .qi-status.err { color: var(--err); }
+    .qwen-install .qi-hint { color: var(--fg-dim); font-size: 12px; margin: 8px 0 0; }
     code { background: var(--accent-dim); padding: 1px 5px; border-radius: 4px; color: var(--accent); }
 
     button {
@@ -466,6 +476,23 @@
       <input type="file" id="file-input" accept="application/pdf,.pdf" hidden />
       <p class="drop-hint">…or run <code>ownvoicereader paper.pdf</code> to open one directly.</p>
     </div>
+    <!-- v0.4.0: the Qwen3-TTS add-on — offered *before* a paper loads. The ML
+         stack is far too heavy to bundle in the release binary (it would blow
+         past GitHub's 2 GiB per-asset release limit), so the app downloads it
+         once, for THIS machine: an NVIDIA GPU with a CUDA-13-capable driver
+         gets the CUDA build, everything else the CPU build (Apple Silicon:
+         MPS). Shown only while Qwen is NOT installed — once the install
+         finishes it never shows again. The voice *model* stays a separate
+         first-use download from Hugging Face. -->
+    <div id="qwen-install-card" class="qwen-install hidden">
+      <p class="qi-title">Qwen3-TTS — natural voices <em>(optional)</em></p>
+      <p class="qi-sub">A heavier, natural-sounding voice with style instructions.
+        Installing downloads the ML stack once for this machine — the GPU is
+        detected automatically (CUDA when supported, otherwise CPU).</p>
+      <button id="qwen-install-btn" type="button" disabled>Install Qwen3-TTS…</button>
+      <p class="qi-status" id="qwen-install-status"></p>
+      <p class="qi-hint" id="qwen-install-hint"></p>
+    </div>
   </section>
 
   <!-- Reader: a 3-column row — settings side bar (left), PDF (middle), "now
@@ -518,6 +545,11 @@
               <p class="set-hint" id="qwen-instruct-current"></p>
               <p class="set-hint">More style ideas: <a href="https://github.com/QwenLM/Qwen3-TTS" target="_blank" rel="noopener noreferrer">the Qwen3-TTS repo</a></p>
             </div>
+            <!-- v0.4.0: where the add-on lives + the remove link (the install
+                 option itself lives on the landing and never shows again once
+                 Qwen is installed) -->
+            <p class="set-hint" id="qwen-addon-line">Add-on: <span id="qwen-addon-dir"></span> ·
+              <a href="#" id="qwen-uninstall-link">remove</a></p>
           </div>
         </div>
         <!-- (3) voice (Piper) — hidden while Qwen3-TTS is the engine (Qwen

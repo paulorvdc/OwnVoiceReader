@@ -72,6 +72,9 @@ class ServerState:
     # pages so a scanned PDF reads like a typed one.
     ocr: object = None
     _ocr_tried: bool = False
+    # v0.4.0: a Qwen3-TTS add-on install is in flight (the installer runs on a
+    # worker thread; the WS `install_qwen` command guards on this flag).
+    _qwen_installing: bool = False
 
 
 def _free_port(host: str) -> int:

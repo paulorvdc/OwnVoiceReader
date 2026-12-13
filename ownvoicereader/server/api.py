@@ -278,7 +278,7 @@ def _voice_info(state) -> dict:
 
         if qwen_tts_installed():
             engines.append("qwen3-tts")
-    except Exception:  # pragma: no cover - defensive
+    except Exception:  # pragma: no cover - defensive  # noqa: BLE001, S110
         pass
 
     return {
@@ -293,8 +293,11 @@ def _voice_info(state) -> dict:
 
 
 def _qwen_options(state) -> dict:
-    """The Qwen3-TTS option table for the viewer (M8): whether the extra is
-    installed, the model / speaker lists, and the *current* settings (resolved
+    """The Qwen3-TTS option table for the viewer (M8 + v0.4.0): whether the stack
+    is installed, the **in-app install** summary (v0.4.0: the ML stack is far too
+    heavy to bundle in the release binary, so the app downloads it at runtime —
+    this drives the landing card, which shows only while Qwen is *not*
+    installed), the model / speaker lists, and the *current* settings (resolved
     with defaults) the dropdowns + instruct box pre-fill from. Cheap: no
     import of the heavy ``qwen_tts`` library, no model touch."""
     from ..voice.qwen_engine import (
@@ -305,10 +308,12 @@ def _qwen_options(state) -> dict:
         qwen_tts_installed,
         speaker_labels,
     )
+    from ..voice.qwen_install import install_status
 
     cfg = state.config
     return {
         "installed": qwen_tts_installed(),
+        "install": install_status(),
         "model": getattr(cfg, "qwen_model", None) or DEFAULT_QWEN_MODEL,
         "speaker": getattr(cfg, "qwen_speaker", None) or DEFAULT_QWEN_SPEAKER,
         "instruct": (getattr(cfg, "qwen_instruct", None)
