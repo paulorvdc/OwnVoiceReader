@@ -125,6 +125,13 @@ and the callouts are already RTD-ready.
 > "extra is not installed". If you installed the add-on under v0.4.0/v0.4.1,
 > remove + re-install it once — the v0.4.2 installs are correct.
 >
+> **`v0.4.3` — the first-run voice-model download is visible, and a voice
+> failure is named.** The one-time multi-GB weights fetch used to block the
+> first cue *in silence*; it now shows a **progress bar** (percent + MB, from
+> the HF cache). And a cue whose voice fails **names the real cause** in the
+> notice ("skipped (voice unavailable: …)") instead of a bare skip — so a
+> broken download is diagnosable from the screen, not just the log.
+>
 > **Two ways to install — pick one:**
 >
 > 1. **Fastest, no Python — the native app (M6).** Download a single, self-contained,

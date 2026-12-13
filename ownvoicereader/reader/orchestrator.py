@@ -294,6 +294,12 @@ class Orchestrator:
         self.state = "idle"  # idle | playing | paused | stopped
         self._voice = config.voice if config else None
         self._last: tuple[Cue, bytes | None, ReadingEvent] | None = None
+        # v0.4.3: the last TTS failure's *real* cause. A cue whose synthesis
+        # failed used to become a bare "skipped (voice unavailable)" NOTICE —
+        # the cause went only to the log, so a broken model download (the
+        # v0.4.2 .deb / Windows reports) was indistinguishable from "no voice".
+        # The NOTICE now carries it (and ``meta.tts_error`` the full string).
+        self._tts_last_error: str | None = None
         # M1.5 checkpoint 2: speak a section's name when the reader jumps in.
         # On by default (the user's choice).
         self.announce = True
@@ -668,17 +674,23 @@ class Orchestrator:
     async def _synthesize(self, text: str) -> bytes | None:
         """Synthesize ``text`` with the current voice. Returns the WAV
         bytes, or ``None`` when there is no TTS or synthesis failed — the caller
-        decides whether a failure becomes a NOTICE."""
+        decides whether a failure becomes a NOTICE. On failure the *real* cause
+        is kept on :attr:`_tts_last_error` (v0.4.3) so the NOTICE can name it
+        instead of a bare "voice unavailable"."""
         if self.tts is None:
             return None
         try:
-            return await self.tts.synthesize(text, self._voice)
+            audio = await self.tts.synthesize(text, self._voice)
         except TtsUnavailable as exc:
+            self._tts_last_error = str(exc)
             log.warning("TTS unavailable: %s", exc)
             return None
-        except Exception:  # pragma: no cover - defensive
+        except Exception as exc:  # pragma: no cover - defensive
+            self._tts_last_error = f"{type(exc).__name__}: {exc}"
             log.exception("TTS error")
             return None
+        self._tts_last_error = None
+        return audio
 
     def _build_media(self) -> dict:
         """Map each figure/table **target** to the block that holds its pixels
@@ -820,13 +832,25 @@ class Orchestrator:
         event = self._event_for(cue, spoken=spoken)
         audio = await self._synthesize(spoken)
         # A TTS failure on a *text* cue is a NOTICE so the reader never stalls
-        # silent on it; the cue is advanced past regardless.
+        # silent on it; the cue is advanced past regardless. v0.4.3: the NOTICE
+        # names the *real* cause (kept on ``_tts_last_error``) instead of a bare
+        # "voice unavailable" — a broken first-use model download was otherwise
+        # indistinguishable from "no voice", and the cause only reached the log.
         if self.tts is not None and audio is None:
+            reason = (self._tts_last_error or "").strip()
+            if reason:
+                short = reason if len(reason) <= 160 else reason[:157] + "…"
+                text = f"skipped (voice unavailable: {short})"
+            else:
+                text = "skipped (voice unavailable)"
+            meta = dict(cue.meta)
+            if reason:
+                meta["tts_error"] = reason
             event = ReadingEvent(
                 type=ReadingEventType.NOTICE,
-                text="skipped (voice unavailable)",
+                text=text,
                 block_id=cue.block_id, page=cue.page,
-                meta=cue.meta,
+                meta=meta,
             )
         # Queue this cue's explanation group (if any). ``more_text_after`` gates
         # the closing "Back to the text." marker so we never return to prose that

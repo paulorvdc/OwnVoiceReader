@@ -111,6 +111,39 @@ def _make_orchestrator(state, vision_notify=None) -> Orchestrator:
                         vision_notify=vision_notify)
 
 
+async def _qwen_model_progress_task(ws: WebSocket, state) -> None:
+    """v0.4.3: push ``qwen_model`` frames while the Qwen voice model is being
+    downloaded / loaded on first use, so the viewer can show a progress bar.
+
+    The one-time weights download (a multi-GB fetch) used to block the first cue
+    *in silence* and — on failure — end in a bare "skipped (voice unavailable)",
+    with the real cause only in the log. This watcher runs for the connection's
+    lifetime: it polls the shared engine's
+    :meth:`~ownvoicereader.voice.qwen_engine.QwenTtsEngine.model_progress` and
+    pushes on change, so a download started by *any* path (the engine prefetch,
+    or the first cue itself) is reported. A non-Qwen engine, or a model already
+    on disk, simply pushes nothing (the task idles cheaply); it returns when the
+    socket closes."""
+    last = None
+    while True:
+        engine = getattr(state, "tts", None)
+        if (engine is not None
+                and getattr(engine, "name", None) == "qwen3-tts"
+                and hasattr(engine, "model_progress")):
+            try:
+                prog = await asyncio.get_running_loop().run_in_executor(
+                    None, engine.model_progress)
+            except Exception:  # noqa: BLE001 - a watcher must never kill the ws
+                prog = None
+            if prog is not None and prog != last:
+                try:
+                    await ws.send_json({"type": "qwen_model", **prog})
+                except Exception:  # the socket may be gone
+                    return
+                last = prog
+        await asyncio.sleep(1.5)
+
+
 def build_stream_router(state) -> APIRouter:
     router = APIRouter(tags=["stream"])
 
@@ -128,6 +161,9 @@ def build_stream_router(state) -> APIRouter:
         # after `hello`; later ones marshal straight through.
         handshake_done = {"v": False}
         pending_vision: list[dict] = []
+        # v0.4.3: the Qwen first-run model-download watcher (pushed `qwen_model`
+        # frames); cancelled when this connection ends.
+        _qwen_progress_task: asyncio.Task | None = None
 
         def _marshal_vision(st: dict) -> None:
             """Send one `vision_explain` frame (thread-safe)."""
@@ -182,6 +218,12 @@ def build_stream_router(state) -> APIRouter:
                     "type": "notice",
                     "text": "no document loaded — load a PDF, then press play",
                 })
+            # v0.4.3: watch the Qwen first-run model download — push `qwen_model`
+            # progress frames so the viewer shows a bar instead of the multi-GB
+            # weights fetch blocking the first cue in silence. The task is held
+            # (asyncio keeps only weak refs) and cancelled in the `finally`.
+            _qwen_progress_task = asyncio.create_task(
+                _qwen_model_progress_task(websocket, state))
 
             while True:
                 data = await websocket.receive_text()
@@ -466,6 +508,10 @@ def build_stream_router(state) -> APIRouter:
                 await websocket.send_json({"type": "error", "text": "stream error"})
             except Exception:  # noqa: BLE001, S110
                 pass
+        finally:
+            # v0.4.3: stop the model-download watcher with the connection.
+            if _qwen_progress_task is not None:
+                _qwen_progress_task.cancel()
 
     return router
 

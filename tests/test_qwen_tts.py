@@ -672,3 +672,131 @@ def test_status_carries_qwen_fields():
     assert st["qwen_speaker"] == "Sohee"
     assert st["qwen_model"] == DEFAULT_QWEN_MODEL        # resolved default
     assert st["qwen_instruct"] == DEFAULT_QWEN_INSTRUCT  # resolved default
+
+
+# --------------------------------------------------------------------------- #
+# v0.4.3 — the first-run model download is visible, and a failure is named
+# --------------------------------------------------------------------------- #
+def test_model_state_ready_after_load(fake_qwen, monkeypatch, tmp_path):
+    # The lifecycle moves idle -> ready once the (fake) model loads.
+    import ownvoicereader.voice.qwen_engine as qe
+
+    monkeypatch.setattr(qe, "_model_cache_dir", lambda mid: tmp_path)
+    # a pre-cached total -> model_progress() never reaches the HF API
+    monkeypatch.setitem(qe._MODEL_TOTALS, SMALL_MODEL, None)
+    monkeypatch.setattr(qe, "_load_kwargs", lambda: {})
+    eng = QwenTtsEngine(model=SMALL_MODEL)
+    assert eng.model_state == "idle"
+    eng._ensure_model()
+    assert eng.model_state == "ready"
+    assert eng.model_ready is True
+    prog = eng.model_progress()
+    assert prog["state"] == "ready"
+    assert prog["message"] == "voice model ready"
+
+
+def test_model_state_failed_on_load_error(monkeypatch):
+    # A download/load failure marks the lifecycle *failed* and keeps the real
+    # cause — the notice now names it instead of a bare "voice unavailable".
+    import ownvoicereader.voice.qwen_engine as qe
+
+    class Always:
+        @classmethod
+        def from_pretrained(cls, model_id, **kwargs):
+            raise RuntimeError("disk on fire")
+
+    mod = types.ModuleType("qwen_tts")
+    mod.Qwen3TTSModel = Always
+    monkeypatch.setitem(sys.modules, "qwen_tts", mod)
+    monkeypatch.setattr(qe, "_load_kwargs", lambda: {})
+    eng = qe.QwenTtsEngine()
+    with pytest.raises(TtsUnavailable, match="disk on fire"):
+        eng._ensure_model()
+    assert eng.model_state == "failed"
+    assert "disk on fire" in (eng._model_error or "")
+
+
+def test_model_progress_structure(monkeypatch, tmp_path):
+    # The progress dict the viewer's bar is driven from: a cache-dir byte scan
+    # + a (pre-cached, here) total -> a percent. No network, no model.
+    import ownvoicereader.voice.qwen_engine as qe
+
+    cdir = tmp_path / "models--Qwen--x"
+    (cdir / "blobs").mkdir(parents=True)
+    (cdir / "blobs" / "deadbeef").write_bytes(b"x" * (1024 * 1024))   # 1 MiB
+    monkeypatch.setattr(qe, "_model_cache_dir", lambda mid: cdir)
+    monkeypatch.setitem(qe._MODEL_TOTALS, "m", 2 * 1024 * 1024)       # 2 MiB
+    eng = qe.QwenTtsEngine(model="m")
+    prog = eng.model_progress()
+    assert set(prog) == {"state", "percent", "downloaded_mb", "total_mb",
+                         "message", "error"}
+    assert prog["state"] == "idle"
+    assert prog["downloaded_mb"] == pytest.approx(1.0)
+    assert prog["total_mb"] == pytest.approx(2.0)
+    assert prog["percent"] == pytest.approx(50.0)
+    # the byte counter skips symlinks (the snapshots/ tree) and absent dirs
+    assert qe._cache_dir_bytes(cdir) == 1024 * 1024
+    assert qe._cache_dir_bytes(tmp_path / "nope") == 0
+
+
+def test_notice_carries_the_tts_failure_cause():
+    # v0.4.3: a cue whose synthesis failed names the *real* cause (kept on
+    # _tts_last_error) instead of a bare "skipped (voice unavailable)" — the
+    # .deb / Windows reports were a broken model download indistinguishable
+    # from "no voice".
+    import asyncio
+
+    from ownvoicereader.config import Config
+    from ownvoicereader.model import (
+        Block,
+        ReadingDocument,
+        ReadingEventType,
+    )
+    from ownvoicereader.reader.orchestrator import Orchestrator
+    from ownvoicereader.voice import TtsUnavailable
+
+    cause = "could not load the Qwen3-TTS model: disk on fire"
+
+    class FailingTTS:
+        name = "qwen3-tts"
+        sample_rate = 24000
+
+        async def synthesize(self, text, voice=None):
+            raise TtsUnavailable(cause)
+
+    doc = ReadingDocument()
+    doc.blocks = [Block.text_block("Hello world.", 0)]
+    orch = Orchestrator(doc, FailingTTS(), Config())
+    event, audio = asyncio.run(orch.emit_next())
+    assert audio is None
+    assert event.type == ReadingEventType.NOTICE
+    assert "voice unavailable" in event.text
+    assert "disk on fire" in event.text          # the real cause rides the notice
+    assert event.meta["tts_error"] == cause       # …and the full string in meta
+
+
+def test_ws_pushes_qwen_model_progress(monkeypatch):
+    # v0.4.3: the WS watcher pushes `qwen_model` frames while the model is
+    # downloading, so the viewer shows progress instead of a silent stall.
+    from starlette.testclient import TestClient
+
+    st = _ws_state()
+
+    class ProgQwen:
+        name = "qwen3-tts"
+        sample_rate = 24000
+
+        def model_progress(self):
+            return {"state": "downloading", "percent": 42.0,
+                    "downloaded_mb": 1.0, "total_mb": 2.0,
+                    "message": "downloading the voice model", "error": None}
+
+    st.tts = ProgQwen()
+    st._tts_tried = True
+    with TestClient(_ws_app(st)) as client:
+        with client.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["type"] == "hello"   # hello stays first
+            frame = ws.receive_json()
+            assert frame["type"] == "qwen_model"
+            assert frame["state"] == "downloading"
+            assert frame["percent"] == 42.0

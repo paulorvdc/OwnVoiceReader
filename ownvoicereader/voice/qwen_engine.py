@@ -128,6 +128,13 @@ class QwenTtsEngine(TtsEngine):
         self._model_obj = None
         self._load_lock = threading.Lock()
         self._prefetch_thread: threading.Thread | None = None
+        # v0.4.3: the model download/load lifecycle + the last failure. The
+        # first-use weights download is a one-time, multi-GB fetch that used to
+        # block the first cue *in silence* and end in a bare "skipped (voice
+        # unavailable)" when it failed — the viewer now shows its progress
+        # (:meth:`model_progress`) and the real error rides the notice.
+        self._model_state = "idle"   # idle | downloading | loading | ready | failed
+        self._model_error: str | None = None
 
     # --- availability ---------------------------------------------------- #
     @property
@@ -139,6 +146,46 @@ class QwenTtsEngine(TtsEngine):
         """True once the model is loaded (the first-use download is done)."""
         return self._model_obj is not None
 
+    @property
+    def model_state(self) -> str:
+        """v0.4.3: the model download/load lifecycle — ``idle`` / ``downloading``
+        / ``loading`` / ``ready`` / ``failed``. The viewer's first-run progress
+        bar keys off it (via :meth:`model_progress`)."""
+        return self._model_state
+
+    def model_progress(self) -> dict:
+        """v0.4.3: the model's download/load state + progress, for the viewer's
+        first-run progress bar. Cheap and side-effect-free: a cache-dir size
+        scan (+ a *cached*, best-effort Hugging Face API total), so the WS
+        watcher can poll it every couple of seconds without touching the model.
+
+        ``state`` is the lifecycle above; ``percent`` / ``total_mb`` are ``None``
+        when the total size is unknown (offline) — the bar then degrades to a
+        downloaded-MB count. ``error`` is the last failure's real cause (it is
+        what the notice now surfaces, instead of a bare "voice unavailable")."""
+        state = self._model_state
+        downloaded = _cache_dir_bytes(_model_cache_dir(self.model))
+        total = _model_total_bytes(self.model)
+        percent = None
+        if total:
+            percent = round(min(100.0, downloaded * 100.0 / total), 1)
+        if state == "failed":
+            message = self._model_error or "the voice model could not be loaded"
+        elif state == "ready":
+            message = "voice model ready"
+        elif state in ("downloading", "loading"):
+            message = "downloading the voice model — first run, one-time"
+        else:
+            message = ""
+        return {
+            "state": state,
+            "percent": percent,
+            "downloaded_mb": round(downloaded / (1024 * 1024), 1) if downloaded else None,
+            "total_mb": round(total / (1024 * 1024), 1) if total else None,
+            "message": message,
+            "error": self._model_error,
+        }
+
     # --- model lifecycle -------------------------------------------------- #
     def _ensure_model(self):
         """Load (and download on first use) the model — thread-safe + cached."""
@@ -147,6 +194,12 @@ class QwenTtsEngine(TtsEngine):
         with self._load_lock:
             if self._model_obj is not None:
                 return self._model_obj
+            # v0.4.3: the first-use weights download (when the model is not
+            # cached yet) happens inside ``from_pretrained`` — mark the
+            # lifecycle so the viewer shows progress instead of a silent
+            # multi-GB stall that ends in a bare "voice unavailable".
+            self._model_state = "downloading"
+            self._model_error = None
             try:
                 from qwen_tts import Qwen3TTSModel
                 log.info("loading Qwen3-TTS model %s (first use downloads "
@@ -164,20 +217,24 @@ class QwenTtsEngine(TtsEngine):
                     log.warning("Qwen3-TTS: load with %s failed (%s) — "
                                 "retrying on CPU", kwargs, exc)
                     self._model_obj = Qwen3TTSModel.from_pretrained(self.model)
+                self._model_state = "ready"
             except ImportError as exc:
+                self._model_state = "failed"
                 if getattr(exc, "name", None) == "qwen_tts":
-                    raise TtsUnavailable(
+                    self._model_error = (
                         "the [qwen] extra is not installed: "
-                        "pip install 'ownvoicereader[qwen]'"
-                    ) from exc
+                        "pip install 'ownvoicereader[qwen]'")
+                    raise TtsUnavailable(self._model_error) from exc
                 # A dependency import failed *inside* the stack (a broken or
                 # mismatched install) — surface the real cause instead of
                 # mislabeling it as "not installed" (v0.4.2).
-                raise TtsUnavailable(
-                    f"the Qwen3-TTS stack could not be imported: {exc}"
-                ) from exc
+                self._model_error = (
+                    f"the Qwen3-TTS stack could not be imported: {exc}")
+                raise TtsUnavailable(self._model_error) from exc
             except Exception as exc:  # a download/load failure must degrade
-                raise TtsUnavailable(f"could not load the Qwen3-TTS model: {exc}") from exc
+                self._model_state = "failed"
+                self._model_error = f"could not load the Qwen3-TTS model: {exc}"
+                raise TtsUnavailable(self._model_error) from exc
             log.info("Qwen3-TTS model ready: %s", self.model)
             return self._model_obj
 
@@ -190,6 +247,12 @@ class QwenTtsEngine(TtsEngine):
         t = self._prefetch_thread
         if t is not None and t.is_alive():
             return
+        # v0.4.3: mark the lifecycle *synchronously* (the download thread sets
+        # the terminal state when it finishes) — a watcher polling
+        # :meth:`model_progress` right after this call never sees a gap where
+        # the download is running but the state still reads ``idle``.
+        self._model_state = "downloading"
+        self._model_error = None
 
         def _run() -> None:
             try:
@@ -283,3 +346,83 @@ def _wav_bytes(audio, sample_rate: int) -> bytes:
     buf = io.BytesIO()
     sf.write(buf, audio, sample_rate, format="WAV")
     return buf.getvalue()
+
+
+# --- v0.4.3: first-run model-download progress ----------------------------- #
+# The weights download (inside ``from_pretrained``) is a one-time, multi-GB
+# fetch with no callback. These helpers let the WS watcher report its progress
+# by *observing the HF cache dir* (cheap: a size scan) + a cached, best-effort
+# HF API total — no change to the download path itself.
+
+_MODEL_TOTALS: dict = {}   # model_id -> total bytes (or None), cached per id
+
+
+def _model_cache_dir(model_id: str):
+    """The HF cache directory ``model_id``'s weights land in. ``huggingface_hub``
+    is always importable when the engine runs (the add-on carries it); the
+    default-path fallback keeps this honest if that ever changes."""
+    import os
+    from pathlib import Path
+
+    name = "models--" + model_id.replace("/", "--")
+    try:
+        from huggingface_hub import constants
+        return Path(constants.HF_HUB_CACHE) / name
+    except Exception:  # noqa: BLE001 - fall back to the default HF hub path
+        hf_home = Path(os.environ.get("HF_HOME")
+                       or (Path.home() / ".cache" / "huggingface"))
+        return hf_home / "hub" / name
+
+
+def _cache_dir_bytes(d) -> int:
+    """Bytes of the regular files under ``d`` (the downloaded weights). The
+    ``snapshots/`` tree is symlinks into ``blobs/`` — skipped so the bytes are
+    counted once. 0 when the directory is absent (nothing downloaded yet)."""
+    from pathlib import Path
+
+    total = 0
+    try:
+        for f in Path(d).rglob("*"):
+            try:
+                if f.is_file() and not f.is_symlink():
+                    total += f.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    return total
+
+
+def _model_total_bytes(model_id: str):
+    """The model's total download size (bytes) — **cached and never blocking**.
+
+    The HF API round-trip runs on a daemon thread that populates the cache;
+    until it lands (offline / slow / unknown) this returns ``None`` and the
+    progress bar degrades to a downloaded-MB count instead of stalling the
+    watcher that polls :meth:`QwenTtsEngine.model_progress` every couple of
+    seconds. One fetch per model id per process."""
+    if model_id in _MODEL_TOTALS:
+        return _MODEL_TOTALS[model_id]
+    # Mark in-flight (None) so repeated polls don't re-fire the fetch, then
+    # resolve it in the background.
+    _MODEL_TOTALS[model_id] = None
+    threading.Thread(
+        target=_fetch_model_total, args=(model_id,),
+        name="qwen-model-total", daemon=True).start()
+    return None
+
+
+def _fetch_model_total(model_id: str) -> None:
+    """Resolve + cache the model's total size from the HF API (best-effort)."""
+    try:
+        from huggingface_hub import HfApi
+
+        info = HfApi().model_info(model_id, files_metadata=True)
+        s = 0
+        for sib in (getattr(info, "siblings", None) or []):
+            sz = getattr(sib, "size", None)
+            if sz:
+                s += int(sz)
+        _MODEL_TOTALS[model_id] = s or None
+    except Exception:  # noqa: BLE001 - offline / unknown -> indeterminate bar
+        _MODEL_TOTALS[model_id] = None

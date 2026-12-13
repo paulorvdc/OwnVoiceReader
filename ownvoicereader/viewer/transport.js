@@ -75,6 +75,12 @@
     qwenInstallHint: $("qwen-install-hint"),
     qwenAddonDir: $("qwen-addon-dir"),
     qwenUninstallLink: $("qwen-uninstall-link"),
+    // v0.4.3: the first-run voice-model download progress bar (the one-time
+    // multi-GB weights fetch that used to block the first cue in silence).
+    qwenModelProgress: $("qwen-model-progress"),
+    qqmText: $("qqm-text"),
+    qqmPct: $("qqm-pct"),
+    qqmFill: $("qqm-fill"),
     voiceGroup: $("voice-group"),
     // M5 C5: the settings side bar + its header toggles (☰ settings overlay + the
     // single 📄/📖 panel cycler that swaps PDF ↔ 'now reading' on narrow windows) +
@@ -424,6 +430,12 @@
         case "qwen_install":
           // v0.4.0: the Qwen3-TTS add-on install progress / result.
           this.onQwenInstall(msg);
+          break;
+        case "qwen_model":
+          // v0.4.3: the first-run voice-model download / load progress (and its
+          // failure) — drives the progress bar so the multi-GB weights fetch is
+          // never a silent stall.
+          this.onQwenModel(msg);
           break;
         case "notice":
           this.addTranscript(msg.text, "notice");
@@ -1029,6 +1041,59 @@
       } else {
         this._setQwenInstallStatus(msg.message || "install failed", true);
         this.updateQwenInstallUI();
+      }
+    }
+
+    // v0.4.3: the first-run voice-model download / load progress. The weights
+    // are a one-time, multi-GB fetch that used to block the first cue in
+    // silence (and end in a bare "voice unavailable" on failure). This drives
+    // the progress bar: a determinate fill + percent when the total size is
+    // known, an indeterminate fill + the downloaded MB when it is not, and the
+    // real error when the download / load fails.
+    onQwenModel(msg) {
+      const box = el.qwenModelProgress;
+      if (!box) return;
+      const st = msg.state;
+      if (st === "ready" || st === "idle") {
+        box.classList.add("hidden");     // done (or nothing in flight) — hide
+        return;
+      }
+      box.classList.remove("hidden");
+      const fill = el.qqmFill;
+      const pct = el.qqmPct;
+      const text = el.qqmText;
+      if (st === "failed") {
+        box.classList.remove("indet");
+        if (fill) { fill.style.width = "100%"; fill.classList.add("err"); }
+        if (pct) pct.textContent = "";
+        if (text) {
+          text.textContent = "voice model failed — "
+            + (msg.error || msg.message || "see the log");
+        }
+        return;
+      }
+      // downloading / loading
+      if (fill) fill.classList.remove("err");
+      if (msg.percent != null) {
+        box.classList.remove("indet");
+        if (fill) fill.style.width = msg.percent + "%";
+        if (pct) pct.textContent = Math.round(msg.percent) + "%";
+        if (text) {
+          const mb = (msg.downloaded_mb != null && msg.total_mb != null)
+            ? ` (${msg.downloaded_mb} / ${msg.total_mb} MB)` : "";
+          text.textContent = (msg.message || "Downloading voice model…") + mb;
+        }
+      } else {
+        // total unknown (offline) — an indeterminate bar + the downloaded MB
+        box.classList.add("indet");
+        if (fill) fill.style.width = "";
+        if (pct) {
+          pct.textContent = msg.downloaded_mb != null
+            ? msg.downloaded_mb + " MB" : "";
+        }
+        if (text) {
+          text.textContent = msg.message || "Downloading voice model…";
+        }
       }
     }
 

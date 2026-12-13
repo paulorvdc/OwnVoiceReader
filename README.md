@@ -54,6 +54,11 @@ wheel exec bits** (triton's `ptxas` extracted without `+x`); an add-on built
 for another Python is **never prepended** into this environment; the spec
 **excludes the qwen stack** (a dev-machine build shipped 6.6 GB); and a failed
 stack import **surfaces its real cause** instead of "not installed".
+**`v0.4.3`** — the first-run **voice-model download now shows a progress bar**
+(the one-time multi-GB weights fetch used to block the first cue in silence),
+and a cue whose voice fails **names the real cause** in the notice instead of a
+bare "skipped (voice unavailable)" — so a broken download is diagnosable from
+the screen, not just the log.
 
 What works today:
 

@@ -420,6 +420,32 @@
     }
     .status.err { color: var(--err); }
     .status.ok { color: var(--ok); }
+
+    /* v0.4.3: the first-run voice-model download progress bar (sits just above
+       the status line, visible on the landing and the reader alike). */
+    .qqm { padding: 6px 16px 2px; background: var(--bg); }
+    .qqm.hidden { display: none; }
+    .qqm-head {
+      display: flex; justify-content: space-between; gap: 12px;
+      font-size: 12px; color: var(--fg-dim); margin-bottom: 4px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .qqm-track {
+      height: 6px; background: var(--border); border-radius: 3px; overflow: hidden;
+    }
+    .qqm-fill {
+      height: 100%; width: 0%; background: var(--ok); border-radius: 3px;
+      transition: width 0.3s ease;
+    }
+    .qqm-fill.err { background: var(--err); }
+    /* total unknown (offline) — an indeterminate sweep instead of a percent */
+    .qqm.indet .qqm-fill {
+      width: 30%; transition: none;
+      animation: qqm-slide 1.2s infinite ease-in-out;
+    }
+    @keyframes qqm-slide {
+      0% { margin-left: -30%; } 100% { margin-left: 100%; }
+    }
   </style>
   <script>
     /* M5 C2: apply the saved theme before first paint so a stored scheme (e.g.
@@ -643,6 +669,18 @@
 
   <!-- The "now reading" follow-along now lives inside the reader (the #lyrics
        panel above), not as a separate bar + toggleable block (M5 C3/C4). -->
+
+  <!-- v0.4.3: the first-run voice-model download progress bar — the one-time,
+       multi-GB weights fetch that used to block the first cue in silence. It
+       sits just above the status line so it is visible on the landing and the
+       reader alike; transport.js (onQwenModel) shows / fills / hides it. -->
+  <div id="qwen-model-progress" class="qqm hidden">
+    <div class="qqm-head">
+      <span id="qqm-text">Downloading voice model…</span>
+      <span id="qqm-pct"></span>
+    </div>
+    <div class="qqm-track"><div class="qqm-fill" id="qqm-fill"></div></div>
+  </div>
 
   <div id="status" class="status">starting…</div>
 
