@@ -26,7 +26,7 @@ open a PDF directly — that path exists for headless / CI use
 
 ## Status
 
-**OwnVoiceReader is at `v0.4.0` — the initial build plan (M0–M6) is complete,
+**OwnVoiceReader is at `v0.4.1` — the initial build plan (M0–M6) is complete,
 with M7 + M8 and the Qwen3-TTS in-app add-on on top**
 (shipped in **`v0.2.0`**); **`v0.2.1`** hardened the **macOS** install and
 **`v0.2.2`** hardens the **desktop install in general** — how the native window
@@ -159,6 +159,12 @@ committed lockfiles (`packaging/qwen-lockfiles/`). The voice **model** stays
 a separate first-use download. 356 tests pass; the installer was live-verified
 end-to-end on a CUDA box (107 wheels / 3.3 GB in 53 s; `torch` + `qwen_tts`
 imported from the extracted dir; `cuda:0` + bfloat16).
+
+**`v0.4.1` — the landing fix for the add-on:** a fresh launch was purely REST
+(the WS only connected once a paper loaded), so the **"Install Qwen3-TTS…"**
+card never appeared on the landing screen — the landing now connects the
+transport at boot (with the reader-specific status side-effects
+landing-guarded), and the card gates from the `hello` frame.
 What works today:
 
 - ✅ `ownvoicereader` starts a local server (127.0.0.1, fixed default port

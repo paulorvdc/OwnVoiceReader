@@ -12,7 +12,7 @@ and the callouts are already RTD-ready.
 > server you run, and the voice is **Piper** on your machine. There are **no API
 > keys and no cloud accounts** to set up.
 
-> **This is `v0.4.0` — the initial build plan (M0–M6) is complete, with M7 + M8
+> **This is `v0.4.1` — the initial build plan (M0–M6) is complete, with M7 + M8
 > and the Qwen3-TTS in-app add-on on top** (shipped in
 > **`v0.2.0`**); **`v0.2.1`** hardened the macOS install and **`v0.2.2`** hardens the
 > **desktop install in general** — how the native window fails safely when it can't
@@ -104,6 +104,11 @@ and the callouts are already RTD-ready.
 > machine probe (CUDA / CPU / **MPS** on Apple Silicon), and checksum-verified
 > wheels from committed lockfiles (§5.3). The voice model stays a separate
 > first-use download. 356 tests pass.
+>
+> **`v0.4.1` — the landing fix for the add-on:** a fresh launch was purely
+> REST (the WS only connected once a paper loaded), so the **"Install
+> Qwen3-TTS…"** card never appeared on the landing screen — the landing now
+> connects the transport at boot, and the card gates from the `hello` frame.
 >
 > **Two ways to install — pick one:**
 >

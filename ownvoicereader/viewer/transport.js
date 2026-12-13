@@ -355,7 +355,11 @@
       this.ws.onopen = () => {
         this.reconnectAttempts = 0;
         this._reconnectGaveUp = false;
-        setStatus("connected — press Play (Space) to read the paper aloud", "ok");
+        // v0.4.0: a landing connection (no document yet) stays silent — boot's
+        // "no document loaded" message owns the status line there.
+        if (currentDoc) {
+          setStatus("connected — press Play (Space) to read the paper aloud", "ok");
+        }
       };
       // A closed socket is common (a brief blip, or the user reloading the
       // page after a server restart). Retry in place a few times with
@@ -423,7 +427,10 @@
           break;
         case "notice":
           this.addTranscript(msg.text, "notice");
-          setStatus(msg.text, "ok");
+          // v0.4.0: on a fresh launch (no document) the landing owns the
+          // status line — the server's "no document loaded" notice would only
+          // restate it (with a "press play" hint that has no button there).
+          if (currentDoc) setStatus(msg.text, "ok");
           break;
         case "error":
           setStatus("error: " + msg.text, "err");
@@ -468,7 +475,12 @@
         }
       }
       if (el.refreshModels) el.refreshModels.disabled = false;
-      if (this.cueCount === 0) {
+      if (!msg.doc) {
+        // v0.4.0: a fresh launch (no document) — the landing owns the status
+        // line; hello only syncs the voice/vision/settings underneath and
+        // gates the Qwen install card.
+        this.enableControls(false);
+      } else if (this.cueCount === 0) {
         this.enableControls(false);
         setStatus("no readable text found in this PDF", "err");
       } else {
@@ -1502,6 +1514,16 @@
       setupReader();
     } else {
       showLanding();
+      // v0.4.0: the landing owns the Qwen3-TTS install card — it needs the WS
+      // (hello gates the card; the install command + its progress frames ride
+      // the same socket). A fresh launch used to be purely REST, so connect
+      // the transport here; the reader-specific status side-effects of
+      // hello/onopen/notice are landing-guarded (no document → the landing
+      // owns the status line).
+      if (!reader) {
+        reader = new Reader();
+        reader.connect();
+      }
     }
   }
 
