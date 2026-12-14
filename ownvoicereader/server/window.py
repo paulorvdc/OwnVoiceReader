@@ -212,6 +212,20 @@ def open_native_window(url: str, *, on_close: Callable[[], None] | None = None,
     # Some platforms return from start() without firing `closing`; run once more.
     if once_close is not None:
         once_close()
+    # v0.4.6: leave through ``os._exit``, not a normal return. Once the Qwen add-on's
+    # torch has been imported it registers C++ static destructors, and on macOS a
+    # normal ``exit()`` runs them *after* the interpreter is torn down — a segfault on
+    # every quit (pytorch/pytorch#23540, #101185; the crash is ``type_dealloc`` inside
+    # libtorch_python's destructor via ``__cxa_finalize``). ``os._exit`` skips those
+    # destructors. Everything the app must persist has already run by this line (the
+    # ``once_close`` cleanup above + the server stop), so we flush the windowed log
+    # (best-effort — a flush problem must never become an app problem) and hard-exit.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.flush()
+        except Exception:  # noqa: BLE001, S110
+            pass
+    os._exit(0)
 
 
 def launch_window(app, host: str, port: int, *, url: str | None = None,

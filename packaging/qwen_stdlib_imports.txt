@@ -4,6 +4,14 @@
 # tracing qwen_tts end-to-end (import + load + generate) in a clean
 # cp312 env against the add-on; re-trace when the stack's pins move.
 # Read by packaging/ownvoicereader.spec (hiddenimports).
+#
+# CAVEAT: the trace ran on **Linux x86_64**, but this list feeds the
+# spec on every platform. A macOS/Windows build can reach a few more
+# C extensions than Linux does — ``cmath`` is the confirmed one (the
+# macOS add-on died on ``No module named 'cmath'``; math/array/binascii
+# were added defensively alongside it). If a non-Linux box reports a
+# ``ModuleNotFoundError`` from the add-on, that module is missing here —
+# add it and re-trace on that platform.
 __future__
 _asyncio
 _bz2
@@ -29,6 +37,7 @@ _sysconfigdata__x86_64-linux-gnu
 _weakrefset
 abc
 argparse
+array
 ast
 asyncio
 asyncio.base_events
@@ -60,10 +69,12 @@ asyncio.transports
 asyncio.trsock
 asyncio.unix_events
 base64
+binascii
 bisect
 bz2
 cProfile
 calendar
+cmath
 codecs
 collections
 collections.abc
@@ -163,6 +174,7 @@ linecache
 locale
 logging
 lzma
+math
 mimetypes
 mmap
 multiprocessing
