@@ -27,6 +27,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import logging
+import sys
 import threading
 
 from .tts_engine import TtsEngine, TtsUnavailable, wrap_pcm16_le
@@ -70,6 +71,30 @@ DEFAULT_QWEN_INSTRUCT = "speak in a calm and clear academic tone"
 QWEN_LANGUAGE = "English"
 # Where the *other* style-instruction descriptions live (the viewer hints at it).
 QWEN_DOCS_URL = "https://github.com/QwenLM/Qwen3-TTS"
+
+# v0.4.5: the remedy for a Windows DLL-load failure. Since torch 2.13 the
+# wheel's ``torch_cpu.dll`` imports ``VCRUNTIME140_THREADS.dll`` (C11
+# ``<threads.h>``), which only ships with the VC++ Redistributable **14.38+**
+# — and torch's own pre-check probes only the older trio
+# (``vcruntime140``/``msvcp140``/``vcruntime140_1``, present in every 14.x
+# redist), so an older machine fails with a bare ``WinError 126`` blaming an
+# unrelated DLL (``shm.dll`` — the first in glob order that depends on
+# ``torch_cpu.dll``), with no hint (pytorch/pytorch#199106). Name the remedy
+# on the error itself, so the notice/log say what to do.
+_CRT_URL = "https://aka.ms/vc14/vc_redist.x64.exe"
+
+
+def _windows_crt_hint(text: str) -> str:
+    """The actionable tail for a Windows DLL-load failure — ``""`` anywhere
+    else, or when the failure is not a DLL-load one."""
+    if sys.platform != "win32":
+        return ""
+    if not any(k in text for k in ("WinError 126", "WinError 1114",
+                                   "Error loading")):
+        return ""
+    return (f" — this Windows machine's Microsoft Visual C++ Redistributable "
+            f"is missing or older than 14.38 (the runtime torch 2.13+ needs): "
+            f"install the latest from {_CRT_URL} and try again")
 
 
 def qwen_tts_installed() -> bool:
@@ -227,13 +252,18 @@ class QwenTtsEngine(TtsEngine):
                     raise TtsUnavailable(self._model_error) from exc
                 # A dependency import failed *inside* the stack (a broken or
                 # mismatched install) — surface the real cause instead of
-                # mislabeling it as "not installed" (v0.4.2).
+                # mislabeling it as "not installed" (v0.4.2). On Windows a
+                # DLL-load failure also names the VC++ Redistributable remedy
+                # (v0.4.5 — pytorch/pytorch#199106).
                 self._model_error = (
-                    f"the Qwen3-TTS stack could not be imported: {exc}")
+                    f"the Qwen3-TTS stack could not be imported: {exc}"
+                    + _windows_crt_hint(str(exc)))
                 raise TtsUnavailable(self._model_error) from exc
             except Exception as exc:  # a download/load failure must degrade
                 self._model_state = "failed"
-                self._model_error = f"could not load the Qwen3-TTS model: {exc}"
+                self._model_error = (
+                    f"could not load the Qwen3-TTS model: {exc}"
+                    + _windows_crt_hint(str(exc)))
                 raise TtsUnavailable(self._model_error) from exc
             log.info("Qwen3-TTS model ready: %s", self.model)
             return self._model_obj

@@ -384,6 +384,40 @@ def test_install_refuses_a_foreign_python(addon_env):
     assert qi.install_status()["installed"] is False
 
 
+def test_crt_probe_is_true_off_windows(monkeypatch):
+    # v0.4.5: the CRT component (torch 2.13+ needs VC++ Redist 14.38+) is a
+    # Windows-runtime concern — it never gates Linux/macOS.
+    monkeypatch.setattr(qi, "_CRT_OK", None)
+    assert qi._crt_ok() is True
+    assert qi._crt_missing() is False
+
+
+def test_crt_probe_detects_a_missing_component(monkeypatch):
+    # A Windows machine without vcruntime140_threads.dll: the (real, failed)
+    # ctypes load says so — exactly the OSError an older-redist machine gets
+    # (pytorch/pytorch#199106). On this Linux test host the DLL does not
+    # exist, so the failure is real, not simulated.
+    monkeypatch.setattr(qi, "_CRT_OK", None)
+    monkeypatch.setattr("sys.platform", "win32")
+    assert qi._crt_ok() is False
+    assert qi._crt_missing() is True
+    # with the component "present" the gate opens:
+    monkeypatch.setattr(qi, "_CRT_OK", True)
+    assert qi._crt_missing() is False
+
+
+def test_install_status_names_the_redist_remedy(addon_env, monkeypatch):
+    # v0.4.5: a Windows machine whose VC++ Redistributable predates 14.38 —
+    # the card disables itself with the remedy instead of offering an install
+    # that cannot run (a bare WinError 126 blaming shm.dll at first play).
+    monkeypatch.setattr(qi, "_CRT_OK", None)
+    monkeypatch.setattr("sys.platform", "win32")
+    st = qi.install_status()
+    assert st["supported"] is False
+    assert "14.38" in st["reason"]
+    assert "vc_redist" in st["reason"]
+
+
 def test_ssl_context_uses_certifi(monkeypatch):
     # The frozen app (macOS/Windows) has no system CA store the bundled
     # OpenSSL can find — downloads verify against certifi's bundle when it

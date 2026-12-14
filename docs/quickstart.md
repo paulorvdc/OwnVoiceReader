@@ -140,6 +140,14 @@ and the callouts are already RTD-ready.
 > Windows/macOS stack failure names its real cause in the file, not just the
 > screen.
 >
+> **`v0.4.5` — a Windows VC++ runtime failure is named.** torch 2.13+ needs the
+> Microsoft Visual C++ Redistributable **14.38+** (`VCRUNTIME140_THREADS.dll`
+> — [pytorch/pytorch#199106]); an older one failed with a bare `WinError 126`
+> blaming `shm.dll`. The notice and the log now name the remedy (install the
+> latest: <https://aka.ms/vc14/vc_redist.x64.exe>), and the install card
+> **gates on the component** — an install that could never run is never
+> offered.
+>
 > **Two ways to install — pick one:**
 >
 > 1. **Fastest, no Python — the native app (M6).** Download a single, self-contained,

@@ -805,6 +805,47 @@ def test_notice_is_mirrored_into_the_log(caplog):
     assert cause in caplog.text                   # the full cause, not the short one
 
 
+def test_windows_dll_failure_names_the_redist_remedy(monkeypatch):
+    # v0.4.5: a Windows DLL-load failure (the VC++ Redistributable older than
+    # 14.38 — pytorch/pytorch#199106) gets the actionable remedy ON the error
+    # itself, not a bare WinError 126 blaming an unrelated DLL (shm.dll).
+    import ownvoicereader.voice.qwen_engine as qe
+
+    cause = ('[WinError 126] The specified module could not be found. '
+             'Error loading "C:\\Users\\x\\AppData\\Local\\OwnVoiceReader'
+             '\\qwen\\lib\\torch\\lib\\shm.dll" or one of its dependencies.')
+
+    class Always:
+        @classmethod
+        def from_pretrained(cls, model_id, **kwargs):
+            raise OSError(cause)
+
+    mod = types.ModuleType("qwen_tts")
+    mod.Qwen3TTSModel = Always
+    monkeypatch.setitem(sys.modules, "qwen_tts", mod)
+    monkeypatch.setattr(qe, "_load_kwargs", lambda: {})
+    monkeypatch.setattr("sys.platform", "win32")
+    eng = qe.QwenTtsEngine()
+    with pytest.raises(TtsUnavailable, match="vc_redist"):
+        eng._ensure_model()
+    assert cause in eng._model_error              # the real cause still leads
+    assert "14.38" in (eng._model_error or "")    # …and the remedy names it
+
+
+def test_dll_hint_is_windows_only_and_dll_only(monkeypatch):
+    # The remedy is appended for Windows DLL-load failures only — never off
+    # Windows, and never for an unrelated failure.
+    import ownvoicereader.voice.qwen_engine as qe
+
+    dll_text = ('[WinError 126] The specified module could not be found. '
+                'Error loading "C:\\x\\torch\\lib\\shm.dll" or one of its '
+                'dependencies.')
+    assert qe._windows_crt_hint(dll_text) == ""       # this host: not Windows
+    monkeypatch.setattr("sys.platform", "win32")
+    assert "vc_redist" in qe._windows_crt_hint(dll_text)
+    assert qe._windows_crt_hint("disk on fire") == ""  # not a DLL failure
+
+
 def test_ws_pushes_qwen_model_progress(monkeypatch):
     # v0.4.3: the WS watcher pushes `qwen_model` frames while the model is
     # downloading, so the viewer shows progress instead of a silent stall.

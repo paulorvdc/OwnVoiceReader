@@ -839,7 +839,10 @@ class Orchestrator:
         if self.tts is not None and audio is None:
             reason = (self._tts_last_error or "").strip()
             if reason:
-                short = reason if len(reason) <= 160 else reason[:157] + "…"
+                # v0.4.5: 400 (was 160) — a Windows DLL failure's cause *and*
+                # its remedy (the VC++ Redistributable URL) only fit on screen
+                # at this length; the log always carried the full string.
+                short = reason if len(reason) <= 400 else reason[:397] + "…"
                 text = f"skipped (voice unavailable: {short})"
             else:
                 text = "skipped (voice unavailable)"

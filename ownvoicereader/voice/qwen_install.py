@@ -286,6 +286,41 @@ def _python_ok(want: str | None) -> bool:
     return ".".join(str(want).split(".")[:2]) == have
 
 
+# v0.4.5: the CRT component torch 2.13+ needs (``torch_cpu.dll`` imports
+# ``VCRUNTIME140_THREADS.dll`` — C11 ``<threads.h>``), which only ships with
+# the VC++ Redistributable **14.38+**. A Windows machine without it can never
+# import the add-on's torch — it fails with a bare ``WinError 126`` blaming an
+# unrelated DLL (pytorch/pytorch#199106) — so the card disables *itself* with
+# the remedy instead of offering an install that cannot run.
+_CRT_DLL = "vcruntime140_threads.dll"
+_CRT_URL = "https://aka.ms/vc14/vc_redist.x64.exe"
+_CRT_OK: bool | None = None   # the cached probe (one ctypes load per process)
+
+
+def _crt_ok() -> bool:
+    """True when this machine can load the CRT component torch 2.13+ needs.
+    Non-Windows: always True (the component is a Windows-runtime concern).
+    One cached ctypes load attempt — cheap enough for the info payload."""
+    global _CRT_OK
+    if _CRT_OK is None:
+        if sys.platform != "win32":
+            _CRT_OK = True
+        else:
+            try:
+                import ctypes
+                ctypes.CDLL(_CRT_DLL)
+                _CRT_OK = True
+            except OSError:
+                _CRT_OK = False
+    return _CRT_OK
+
+
+def _crt_missing() -> bool:
+    """True when a Windows machine lacks that CRT component (the card's
+    disabling reason). Never on Linux/macOS."""
+    return sys.platform == "win32" and not _crt_ok()
+
+
 def _marker_python() -> str | None:
     """The Python spec the installed add-on was built for (``None``: none)."""
     try:
@@ -357,6 +392,15 @@ def install_status() -> dict:
             f"(the packaged binary); this environment runs "
             f"{sys.version_info[0]}.{sys.version_info[1]} — use: "
             f"pip install 'ownvoicereader[qwen]'")
+    elif _crt_missing():
+        # v0.4.5: the machine's VC++ Redistributable predates the CRT component
+        # torch 2.13+ needs — an install here could never run (a bare WinError
+        # 126 blaming shm.dll, pytorch/pytorch#199106); name the remedy.
+        info["supported"] = False
+        info["reason"] = (
+            "this Windows machine's Microsoft Visual C++ Redistributable is "
+            "missing or older than 14.38 — the runtime torch 2.13+ needs; "
+            f"install the latest from {_CRT_URL}, then install Qwen3-TTS")
     return info
 
 

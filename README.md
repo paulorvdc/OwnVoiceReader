@@ -70,6 +70,10 @@ message the viewer shows is mirrored into it** — the colored "skipped
 (voice unavailable: …)" line now has a log counterpart carrying the *full*
 cause, so a Windows/macOS stack failure is traceable from the file, not just
 the screen.
+**`v0.4.5`** — a Windows **VC++ runtime failure is named**: torch 2.13+ needs
+the Redistributable **14.38+** (`VCRUNTIME140_THREADS.dll`), and an older one
+used to fail with a bare `WinError 126` blaming `shm.dll` — the notice (and
+the log) now name the remedy, and the install card gates on the component.
 
 What works today:
 
