@@ -132,6 +132,14 @@ and the callouts are already RTD-ready.
 > notice ("skipped (voice unavailable: …)") instead of a bare skip — so a
 > broken download is diagnosable from the screen, not just the log.
 >
+> **`v0.4.4` — the log is capped, and the screen's messages are mirrored into
+> it.** The windowed log (Windows `%LOCALAPPDATA%\OwnVoiceReader\logs`, macOS
+> `~/Library/Logs/OwnVoiceReader/logs`, Linux
+> `~/.local/state/OwnVoiceReader/logs`) **trims itself at ~1 MB** and now
+> carries **every colored message the reader shows** with its *full* cause — a
+> Windows/macOS stack failure names its real cause in the file, not just the
+> screen.
+>
 > **Two ways to install — pick one:**
 >
 > 1. **Fastest, no Python — the native app (M6).** Download a single, self-contained,

@@ -65,6 +65,11 @@ stack import **surfaces its real cause** instead of "not installed".
 and a cue whose voice fails **names the real cause** in the notice instead of a
 bare "skipped (voice unavailable)" — so a broken download is diagnosable from
 the screen, not just the log.
+**`v0.4.4`** — the **log is size-capped (~1 MB, self-trimming)** and **every
+message the viewer shows is mirrored into it** — the colored "skipped
+(voice unavailable: …)" line now has a log counterpart carrying the *full*
+cause, so a Windows/macOS stack failure is traceable from the file, not just
+the screen.
 
 What works today:
 
