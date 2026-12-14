@@ -846,6 +846,11 @@ class Orchestrator:
             meta = dict(cue.meta)
             if reason:
                 meta["tts_error"] = reason
+            # v0.4.4: every message the viewer shows as a colored line gets a
+            # log counterpart — the notice text and the *full* cause (the UI
+            # string is truncated, so the log is the only complete record).
+            log.warning("now-reading notice: %s | cause: %s",
+                        text, reason or "(none)")
             event = ReadingEvent(
                 type=ReadingEventType.NOTICE,
                 text=text,

@@ -147,3 +147,51 @@ def test_is_null_device_matches_only_the_null_device(tmp_path):
     # device, and must never raise:
     import io
     assert cli._is_null_device(io.StringIO()) is False
+
+
+# --------------------------------------------------------------------------- #
+# the size cap (v0.4.4): the windowed log never grows without bound — once it
+# passes LOG_MAX_BYTES (~1 MB) it is trimmed in place, on every platform.
+# --------------------------------------------------------------------------- #
+def test_capped_log_stream_trims_an_oversized_file_at_open(monkeypatch, tmp_path):
+    # An oversized log left by previous runs is trimmed the moment it is
+    # opened, and a marker line records the trim.
+    log = tmp_path / "OwnVoiceReader.log"
+    log.write_bytes(b"x" * (cli.LOG_MAX_BYTES + 10))
+    monkeypatch.setattr(cli, "_windowed_log_path", lambda: str(log))
+    monkeypatch.setattr(cli, "_stdio_log_path", None)
+    monkeypatch.setattr("sys.stdout", None)
+    monkeypatch.setattr("sys.stderr", None)
+    monkeypatch.delenv("OWNVOICEREADER_LOG", raising=False)
+
+    cli.ensure_stdio()
+
+    text = log.read_text()
+    assert text.startswith("[log] exceeded")        # trimmed, marker recorded
+    assert log.stat().st_size < cli.LOG_MAX_BYTES
+    assert os.environ["OWNVOICEREADER_LOG"] == str(log)
+
+
+def test_capped_log_stream_trims_while_writing(tmp_path):
+    # One oversized write pushes the log past the cap: it is trimmed in place
+    # and the stream keeps working (writes resume at the new EOF).
+    log = tmp_path / "OwnVoiceReader.log"
+    s = cli._CappedLogStream(str(log))
+    s.write("y" * cli.LOG_MAX_BYTES + "\n")
+    s.flush()
+    assert log.stat().st_size < cli.LOG_MAX_BYTES
+    assert "[log] exceeded" in log.read_text()
+    # the stream is still usable after the trim, and delegates as before:
+    s.write("still here\n")
+    s.flush()
+    assert log.read_text().endswith("still here\n")
+    assert s.isatty() is False
+
+
+def test_capped_log_stream_keeps_a_small_file(tmp_path):
+    # Below the cap nothing is touched — the log is append-only history.
+    log = tmp_path / "OwnVoiceReader.log"
+    s = cli._CappedLogStream(str(log))
+    s.write("hello\n")
+    s.flush()
+    assert log.read_text() == "hello\n"

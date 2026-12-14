@@ -136,6 +136,13 @@ async def _qwen_model_progress_task(ws: WebSocket, state) -> None:
             except Exception:  # noqa: BLE001 - a watcher must never kill the ws
                 prog = None
             if prog is not None and prog != last:
+                if (prog.get("state") == "failed"
+                        and (last or {}).get("state") != "failed"):
+                    # v0.4.4: the failure the viewer shows ("voice model
+                    # failed — …") gets a log counterpart with the real cause.
+                    log.error("voice model failed: %s",
+                              prog.get("error") or prog.get("message")
+                              or "unknown")
                 try:
                     await ws.send_json({"type": "qwen_model", **prog})
                 except Exception:  # the socket may be gone
@@ -214,6 +221,8 @@ def build_stream_router(state) -> APIRouter:
             for st in pending_vision:
                 await websocket.send_json({"type": "vision_explain", **st})
             if state.document is None:
+                # v0.4.4: benign, but logged like every other viewer message.
+                log.info("notice: no document loaded")
                 await websocket.send_json({
                     "type": "notice",
                     "text": "no document loaded — load a PDF, then press play",
@@ -314,6 +323,8 @@ def build_stream_router(state) -> APIRouter:
                         if engine is not None and engine.name == "qwen3-tts":
                             engine.prefetch()
                             if not engine.model_ready:
+                                log.info("Qwen3-TTS selected — the model "
+                                         "downloads on first use")
                                 await websocket.send_json({
                                     "type": "notice",
                                     "text": "Qwen3-TTS selected — the model "
@@ -321,6 +332,11 @@ def build_stream_router(state) -> APIRouter:
                                             "the first cue may take a moment",
                                 })
                         elif engine is None or engine.name != name:
+                            # v0.4.4: a degradation the viewer shows gets a log
+                            # counterpart (the reason is already on the engine
+                            # build; this names the *user-visible* message).
+                            log.warning("engine fallback requested for '%s'",
+                                        name)
                             await websocket.send_json({
                                 "type": "notice",
                                 "text": f"the '{name}' engine is not available "
@@ -393,11 +409,17 @@ def build_stream_router(state) -> APIRouter:
                         def _run() -> None:
                             try:
                                 qi.install_qwen(progress=_push)
+                                # v0.4.4: the install's outcome is logged like
+                                # every other viewer-visible message.
+                                log.info("Qwen3-TTS add-on installed")
                                 result = {"state": "done",
                                           "message": "Qwen3-TTS installed"}
                             except qi.QwenInstallError as exc:
+                                log.error("Qwen3-TTS add-on install failed: %s",
+                                          exc)
                                 result = {"state": "error", "message": str(exc)}
                             except Exception as exc:  # pragma: no cover  # noqa: BLE001
+                                log.exception("Qwen3-TTS add-on install crashed")
                                 result = {"state": "error",
                                           "message": f"install failed: {exc}"}
                             finally:
@@ -444,6 +466,9 @@ def build_stream_router(state) -> APIRouter:
                             state.tts = None
                             state._tts_tried = False
                             orch.tts = get_tts_engine(state)
+                        # v0.4.4: logged like every other viewer message.
+                        log.info("Qwen3-TTS add-on removed (%s)",
+                                 info.get("removed"))
                         await websocket.send_json({
                             "type": "qwen_install",
                             "state": "done",
@@ -452,6 +477,7 @@ def build_stream_router(state) -> APIRouter:
                             "voice": _voice_info(state),
                         })
                     except qi.QwenInstallError as exc:
+                        log.error("Qwen3-TTS add-on removal failed: %s", exc)
                         await websocket.send_json({
                             "type": "qwen_install",
                             "state": "error",

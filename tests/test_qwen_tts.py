@@ -775,6 +775,36 @@ def test_notice_carries_the_tts_failure_cause():
     assert event.meta["tts_error"] == cause       # …and the full string in meta
 
 
+def test_notice_is_mirrored_into_the_log(caplog):
+    # v0.4.4: every colored line in the "now reading" box gets a log
+    # counterpart — the notice text AND the *full* cause (the UI string is
+    # truncated at 160 chars, so the log is the only complete record).
+    import asyncio
+    import logging
+
+    from ownvoicereader.config import Config
+    from ownvoicereader.model import Block, ReadingDocument
+    from ownvoicereader.reader.orchestrator import Orchestrator
+    from ownvoicereader.voice import TtsUnavailable
+
+    cause = "the Qwen3-TTS stack could not be imported: No module named 'cmath'"
+
+    class FailingTTS:
+        name = "qwen3-tts"
+        sample_rate = 24000
+
+        async def synthesize(self, text, voice=None):
+            raise TtsUnavailable(cause)
+
+    doc = ReadingDocument()
+    doc.blocks = [Block.text_block("Hello world.", 0)]
+    orch = Orchestrator(doc, FailingTTS(), Config())
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(orch.emit_next())
+    assert "now-reading notice" in caplog.text
+    assert cause in caplog.text                   # the full cause, not the short one
+
+
 def test_ws_pushes_qwen_model_progress(monkeypatch):
     # v0.4.3: the WS watcher pushes `qwen_model` frames while the model is
     # downloading, so the viewer shows progress instead of a silent stall.

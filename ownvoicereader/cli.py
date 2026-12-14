@@ -69,6 +69,63 @@ def build_parser() -> argparse.ArgumentParser:
 
 _stdio_log_path: str | None = None  # set by ensure_stdio when a file is used
 
+# The windowed log is size-capped: it must never grow without bound on any
+# platform. Once it passes this many bytes the file is trimmed **in place**
+# (the append-mode fd keeps writing at the new EOF — no rename, so a live
+# writer never loses its handle) and a marker line records the trim.
+LOG_MAX_BYTES = 1_000_000  # ~1 MB
+
+
+class _CappedLogStream:
+    """A text stream with a hard size cap — the console-less launch's log.
+
+    :func:`ensure_stdio` points ``sys.stdout`` / ``sys.stderr`` at this on a
+    console-less launch (a windowed .exe, a dock-launched .app, a
+    ``Terminal=false`` menu entry). Every write checks the file size; once it
+    passes :data:`LOG_MAX_BYTES` the file is trimmed in place and a marker
+    line says so — so neither one long session nor years of launches can grow
+    the log past ~1 MB. Everything else delegates to the wrapped file; the
+    cap check itself never raises (a logging problem must never become an app
+    problem).
+    """
+
+    def __init__(self, path: str):
+        # Kept open for the process lifetime (reassigned onto sys.stdout/stderr),
+        # so a context manager would close it immediately — not applicable here.
+        self._f = open(path, "a", encoding="utf-8", errors="replace",
+                       buffering=1)  # noqa: SIM115
+        self._trim_if_oversized()
+
+    def _trim_if_oversized(self) -> None:
+        try:
+            if os.fstat(self._f.fileno()).st_size > LOG_MAX_BYTES:
+                self._f.flush()
+                self._f.truncate(0)
+                self._f.write(f"[log] exceeded {LOG_MAX_BYTES} bytes — trimmed\n")
+                self._f.flush()
+        except Exception:  # noqa: BLE001 - trimming is best-effort, never fatal
+            pass
+
+    def write(self, data) -> int:
+        n = self._f.write(data)
+        self._trim_if_oversized()
+        return n
+
+    def flush(self) -> None:
+        self._f.flush()
+
+    def fileno(self) -> int:
+        return self._f.fileno()
+
+    def isatty(self) -> bool:
+        return self._f.isatty()
+
+    def __getattr__(self, name):
+        # Delegate everything else (encoding, buffer, closed, …) to the file.
+        if name == "_f":  # never recurse before __init__ has set it
+            raise AttributeError(name)
+        return getattr(self._f, name)
+
 
 def _windowed_log_path() -> str | None:
     """Best-effort per-user log file for a console-less launch.
@@ -147,9 +204,9 @@ def ensure_stdio() -> str | None:
 
     path = _windowed_log_path()
     if path is not None:
-        # Kept open for the process lifetime (reassigned onto sys.stdout/stderr),
-        # so a context manager would close it immediately — not applicable here.
-        stream = open(path, "a", encoding="utf-8", errors="replace", buffering=1)  # noqa: SIM115
+        # Size-capped (LOG_MAX_BYTES): the log trims itself in place once it
+        # passes ~1 MB, on every platform — it can never grow unbounded.
+        stream = _CappedLogStream(path)
         os.environ["OWNVOICEREADER_LOG"] = path
     else:
         stream = open(os.devnull, "w", encoding="utf-8", errors="replace")  # noqa: SIM115
